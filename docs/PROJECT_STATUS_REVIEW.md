@@ -313,6 +313,7 @@ specyfikacji dokumentacyjnej.
 | R4 P3, aktualność etapów | M4_TODO.md:8–13,18–21; M4_ROADMAP.md:20–25 | Checklisty mieszają ukończone testy z nieukończonym wdrożeniem produkcyjnym; krok IPC nadal jest nazwany następnym. Oznaczyć zakres i historyczność |
 | R5 P3, dowód M4 | pinned_cpython_payload.py:65–72,91–124; test_scanner_sandbox.py:410–412 | Import origins/meta_path są weryfikowane w osobnej diagnostyce; gałąź skanu nie publikuje ani nie asercjuje całego tego zestawu ponownie. Opisywać dowód etapowy; przyszła regresja może sprawdzać go bezpośrednio podczas combined |
 | R6, proces wydania | GitHub main protection/rulesets/reviews | Brak wymuszenia checks i niezależnego review. Skonfigurować ochronę przed oficjalnym wydaniem; nie utożsamiać stanu checks z akceptacją autora |
+| R7 P3, dostępność CI | scripts/fetch_cpython_reference.py:24; .github/workflows/ci.yml:11 | Jednorazowe pobranie OCI może zakończyć cały graf przed matrycą. Przy automatycznym push dokumentacji 2026-12-01 wystąpił HTTP 400. Rozpoznać przyczynę i ewentualne błędy przejściowe; bounded retry/cache musi zachować pin, rozmiar i odmowę błędów integralności |
 
 R1 dotyczy przede wszystkim dostarczonego pliku assessment. Przyjęcie
 tekstu sprawdza jego strukturę, a interpretation_evidence zachowuje treść
@@ -424,7 +425,7 @@ serią kolejnych automatycznie dopisywanych etapów.
 ## 13. Rekomendowany następny etap
 
 Rozpocząć P0 od redakcji danych w istniejącym pakiecie AI, kontraktu
-własności profili oraz zgodności dokumentacji. Zachować obecne API,
+własności profili, zgodności dokumentacji i niezawodności pobrania OCI w CI. Zachować obecne API,
 analizatory i blokadę scanner run. Po zielonych regresjach i review
 zamrozić wydanie offline, a następnie wykonać ograniczony odbiór jednego
 dostawcy AI. Dalsze rozszerzenia powinny wynikać z tych wyników.
