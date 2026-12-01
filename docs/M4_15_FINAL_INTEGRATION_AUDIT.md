@@ -197,6 +197,8 @@ Zakres instrukcji to 93,86–94,09%, combined 92,83–93,02%, branch
 Ruff, oba progi 90%, build wheel/sdist i clean installed package
 z CLI/MCP przechodzą w każdym verify. Reference job ma 2 pinned
 diagnostics passed/3 skipped, 53 owner IPC passed i 25 combined skipped.
+W owner IPC 12 przypadków sprawdza realne odrębne UID/PTY. Pozostałe
+41 to jednostkowa kontrola logiki, formatów i transportu, także z mockami.
 
 Najważniejsze BLOCKED/skipped obejmują brak dedykowanej delegacji,
 kont uprzywilejowanego koordynatora i block-I/O; zwykła matryca nie jest

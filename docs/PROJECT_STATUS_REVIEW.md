@@ -281,7 +281,10 @@ pakietu Python; nie obejmuje pełnej poprawności kernela, natywnych
 bibliotek, izolacji ani jakości wykrywania.
 
 Reference job uruchomił 2 pinned diagnostics z 3 skipped oraz 53 testy
-owner IPC. Osobny krok combined raportuje 25 skipped/BLOCKED, ponieważ
+owner IPC.
+Z 53 testów owner IPC 12 używa rzeczywistych odrębnych UID/PTY;
+pozostałe 41 sprawdza logikę, formaty i transport jednostkowo, także z mockami.
+Osobny krok combined raportuje 25 skipped/BLOCKED, ponieważ
 brakuje dedykowanej delegacji i przekazania cache do tego kroku.
 Tych przypadków nie zaliczono jako PASS.
 
