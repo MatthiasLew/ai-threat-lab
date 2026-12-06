@@ -108,7 +108,45 @@ These commands need no AI account. Saved single/batch results can feed optional
 reference-validated AI advice after explicit sharing and budget configuration.
 See [Quick Start](docs/QUICK_START.md), [the complete console workflow](docs/CONSOLE_WORKFLOW.md),
 and [GUI API Handoff](docs/GUI_API_HANDOFF.md) for packets, estimates, structured Python APIs, as well as [Gemini API Adapter](docs/GEMINI_API_ADAPTER.md), [Performance Report](docs/PERFORMANCE_REPORT.md), and [Real Project Validation](docs/REAL_PROJECT_VALIDATION.md), [PDF Reports](docs/PDF_REPORTS.md), and [i18n Architecture](docs/I18N_SYSTEM.md)
-for setup and limitations. GUI remains a separate contributor's responsibility.
+for setup and limitations.
+
+### Desktop application
+
+On Windows, run these commands from the repository root to install the desktop
+dependencies into the local virtual environment and launch the app.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[desktop]"
+.\.venv\Scripts\python.exe -m ai_threat_lab_desktop
+```
+
+Use `.\.venv\Scripts\python.exe -m ai_threat_lab` for the terminal menu in the
+same environment. The desktop audit form supports all nine menu choices.
+GitHub, HTTPS, mail DNS and Gmail show their destinations and disclosures before
+requesting one-time consent. Gmail uses the existing `GMAIL_ACCESS_TOKEN` setup.
+Security-log routing accepts `.auth.jsonl` and `.ssh.jsonl` exports.
+Advanced audit options include the report language, baseline comparison, nested
+dependency inventory, and explicitly approved OSV queries with optional SQLite caching.
+
+The Tools tab runs fixed offline diagnostics for version, installation, and local setup.
+A successful setup check does not validate provider accounts or readiness.
+
+For local AI configuration diagnostics, copy `examples/ai-budget.json` outside the
+repository, edit the model, rates, and budget limits, and run
+`ai-threat-lab setup-check --ai-config <local-file>`. This check reads no credential
+and contacts no provider. The JSON contains settings only. For any separately
+authorized provider use, supply your own key through the OS environment
+(`OPENAI_API_KEY` or `GEMINI_API_KEY`) and keep it out of the JSON and repository.
+Budget limits are application-side controls, not provider billing guarantees.
+
+To compare saved findings, select two verified single scans in History.
+
+The desktop acceptance tests exercise the real local services and child processes.
+With the `desktop` and `dev` extras installed, set
+`THREAT_LAB_DESKTOP_LIVE_PUBLIC=1` before running
+`python -m pytest -q tests/test_desktop_acceptance.py` to include the public
+HTTPS, DNS, GitHub and OSV checks.
 
 ## Current source version — 0.41.4 (unreleased)
 
@@ -130,7 +168,7 @@ Current completion criteria: [stable offline CLI scope and release gates](docs/O
 
 Implemented: offline multi-target batches with verified combined reports, one-command scoped scans with integrity-checked report bundles and observation comparison, bounded read-only GitHub retrieval/review with shared-commit root/opt-in nested dependency inventory, passive HTTPS HSTS/CSP/cookie/header observations, basic SPF/DMARC and supplied-selector DKIM observations, authenticated Gmail forwarding/filter checks, selected root/src Python package, relative-import and literal importlib linking, local Python (fourteen AST rule families including bounded Flask-to-shell/SQLite flows with branch joins, one-pass loops and bounded same-file calls and selected SQLite connection contexts, text/JSON/SARIF export)/secret/manifest, literal Dockerfile/workflow and structured Kubernetes JSON review, pinned Python/npm/Cargo and Go checksum-record dependency inventory and opt-in OSV matches, combined JSON/HTML remediation reports, bounded PE/ELF header and flag observations, ZIP path/metadata review, bounded normalized and selected saved OpenSSH journal authentication-event patterns, saved HTML/form/resource and exported-mail header/link/form/attachment-metadata observations, approved local text-training sessions with durable actions/cancellation, a local signed-claim journal with replay checks and provenance-separated reports, offline training workflows, and an OpenAI Responses explanation adapter with persistent cost controls.
 
-Remote collection is explicit through `audit --network --allow-host ...`; default commands stay offline. All assessment results remain partial. Integrations are fixture-tested, not live-account validated. Fictional SMTP delivery, stock speech, stock-avatar video and one fixed training call have separate adapters and confirmation workflows. Live conversation, background call management, observed participant telemetry, active exploitation, comprehensive dependency/binary analysis and a GUI are not implemented. A key alone does not provide these features.
+Remote collection is explicit through `audit --network --allow-host ...`; default commands stay offline. All assessment results remain partial. Integrations are fixture-tested, not live-account validated. Fictional SMTP delivery, stock speech, stock-avatar video and one fixed training call have separate adapters and confirmation workflows. Live conversation, background call management, observed participant telemetry, active exploitation and comprehensive dependency/binary analysis are not implemented. A key alone does not provide these features.
 
 Local multi-target workflow: [batch scans](docs/BATCH_SCANS.md).
 
@@ -305,16 +343,16 @@ The educational risk module uses predefined scenarios and deterministic rules. I
 | Shared engine | Python 3.12+ |
 | Domain models | Typed dataclasses |
 | First interface | CLI using argparse and interactive prompts |
-| Desktop interface | PySide6, implemented after the core contract is agreed |
+| Desktop interface | PySide6 Essentials, available as the optional `desktop` extra |
 | Scenario catalog | Versioned JSON |
 | Initial exports | TXT and JSON |
 | Verification | pytest |
 
 ## Core design principle
 
-The CLI and GUI will call the same application service. Domain logic will contain no `input()`, `print()`, or Qt dependencies. The GUI will be an additional interface, so the console application will not need to be rewritten.
+The CLI and desktop app call the same application service. The desktop app uses
+the public Python API for audit plans, progress, saved results, and report exports.
 
-Mateusz reviews the application behavior; development focuses on reusable services, CLI, exports, and tests. The GUI contributor will implement desktop screens and connect them to the shared service.
 
 ## Risk assessment
 

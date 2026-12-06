@@ -25,11 +25,16 @@ def check_distribution_archives(wheel: Path, sdist: Path, version: str) -> None:
         assert metadata["Name"] == "ai-threat-lab"
         assert metadata["Version"] == version
         assert metadata["Requires-Python"] == ">=3.12"
-        assert all('extra == "dev"' in item for item in metadata.get_all("Requires-Dist", []))
+        assert all(
+            'extra == "dev"' in item or 'extra == "desktop"' in item
+            for item in metadata.get_all("Requires-Dist", [])
+        )
         entrypoints = archive.read(
             f"ai_threat_lab-{version}.dist-info/entry_points.txt"
         ).decode("utf-8")
         assert "ai-threat-lab = ai_threat_lab.cli:entrypoint" in entrypoints
+        assert "ai-threat-lab-desktop = ai_threat_lab_desktop.__main__:main" in entrypoints
+        assert "ai_threat_lab_desktop/app.py" in names
         assert not any(name.startswith(("tests/", "scripts/")) for name in names)
         catalog = archive.read("ai_threat_lab/data/catalog.json")
         identity = archive.read("ai_threat_lab/_version.py")

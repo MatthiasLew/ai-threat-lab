@@ -1,0 +1,395 @@
+"""Exercise the optional Qt client through its buttons and the real offline API."""
+
+from threading import Event
+from time import monotonic, sleep
+
+import pytest
+
+
+@pytest.fixture
+def desktop(tmp_path, monkeypatch):
+    widgets = pytest.importorskip("PySide6.QtWidgets")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from ai_threat_lab_desktop import app as desktop_app
+
+    app = widgets.QApplication.instance() or widgets.QApplication([])
+    desktop_app.apply_theme(app)
+    window = desktop_app.MainWindow(tmp_path / "reports")
+    window.show()
+    errors = []
+    monkeypatch.setattr(window, "show_error", errors.append)
+    yield window, errors
+    wait_until_idle(window)
+    window.close()
+
+
+def wait_until_idle(window):
+    wait_for(lambda: window.task is None)
+
+
+def wait_for(predicate):
+    from PySide6.QtWidgets import QApplication
+
+    deadline = monotonic() + 10
+    while not predicate() and monotonic() < deadline:
+        QApplication.processEvents()
+        sleep(0.01)
+    assert predicate()
+
+
+def test_desktop_audit_export_and_history_comparison(desktop, tmp_path, monkeypatch):
+    from PySide6.QtCore import QItemSelectionModel
+    from PySide6.QtWidgets import QFileDialog
+
+    window, errors = desktop
+    project = tmp_path / "project"
+    project.mkdir()
+    source = project / "example.py"
+    source.write_text("import requests\nrequests.get(url, verify=False)\n", encoding="utf-8")
+    window.audit.target.setText(str(project))
+    window.audit.preview.click()
+    wait_until_idle(window)
+    assert "Inwentaryzacja zależności" in window.audit.scope_text.text()
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert not errors
+    assert window.views.currentIndex() == 1
+    assert window.results.table.rowCount() >= 1
+    assert "Dowód" in window.results.details.toPlainText()
+    window.results.query.setText("unmatched-query")
+    assert window.results.table.rowCount() == 0
+    window.results.query.clear()
+
+    output = tmp_path / "raport.pdf"
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *a, **k: (str(output), "PDF (*.pdf)"),
+    )
+    dialogs = []
+    monkeypatch.setattr(window, "message_dialog", lambda *args: dialogs.append(args))
+    window.results.export.click()
+    wait_until_idle(window)
+    assert dialogs[0][0] == "Raport zapisany"
+    assert output.read_bytes().startswith(b"%PDF")
+
+    window.select_page(0)
+    source.write_text("import requests\nrequests.get(url, verify=True)\n", encoding="utf-8")
+    window.audit.start.click()
+    wait_until_idle(window)
+    window.select_page(2)
+    wait_until_idle(window)
+    assert window.history.table.rowCount() == 2
+    window.history.table.selectRow(0)
+    window.history.open.click()
+    wait_until_idle(window)
+    assert window.views.currentIndex() == 1
+    window.select_page(2)
+    selection = window.history.table.selectionModel()
+    flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+    selection.select(window.history.table.model().index(1, 0), flags)
+    assert window.history.compare.isEnabled()
+    comparison = []
+    monkeypatch.setattr(window, "text_dialog", lambda *args: comparison.append(args))
+    window.history.compare.click()
+    wait_until_idle(window)
+    assert not errors
+    assert "Niewykryte ponownie (1)" in comparison[0][2]
+
+
+def test_desktop_reports_invalid_input_and_cancels_without_saving(desktop, tmp_path, monkeypatch):
+    from ai_threat_lab_desktop import app as desktop_app
+
+    window, errors = desktop
+    window.audit.preview.click()
+    wait_until_idle(window)
+    assert window.audit.message.property("role") == "error"
+    assert window.audit.target.property("invalid") is True
+    assert "Wybierz folder" in window.audit.field_messages["target"].text()
+
+    project = tmp_path / "project"
+    project.mkdir()
+    release = Event()
+    run_audit = desktop_app.run_audit
+
+    def wait_for_cancel(*args, **kwargs):
+        assert release.wait(5)
+        return run_audit(*args, **kwargs)
+
+    monkeypatch.setattr(desktop_app, "run_audit", wait_for_cancel)
+    window.audit.target.setText(str(project))
+    window.audit.start.click()
+    try:
+        wait_for(window.audit.cancel.isVisible)
+        window.audit.cancel.click()
+    finally:
+        release.set()
+    wait_until_idle(window)
+    assert not errors
+    assert "anulowany" in window.audit.message.text()
+    assert not (tmp_path / "reports").exists()
+
+
+def test_desktop_marks_invalid_output_and_dkim_and_displays_empty_failure(
+    desktop, tmp_path, monkeypatch,
+):
+    from ai_threat_lab_desktop import app as desktop_app
+
+    window, _ = desktop
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("domain"))
+    window.audit.target.setText("example.org")
+    window.audit.dkim.setText("bad selector")
+    window.audit.preview.click()
+    wait_until_idle(window)
+    assert window.audit.dkim.property("invalid") is True
+    assert window.audit.field_messages["dkim"].isVisible()
+    window.audit.dkim.setText("test")
+    assert window.audit.dkim.property("invalid") is False
+    assert not window.audit.field_messages["dkim"].isVisible()
+
+    project = tmp_path / "project"
+    project.mkdir()
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("project"))
+    window.audit.target.setText(str(project))
+    window.audit.output.setText(str(project / "reports"))
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert window.audit.output.property("invalid") is True
+    assert "wewnątrz skanowanego projektu" in window.audit.field_messages["output"].text()
+    window.audit.output.setText(str(tmp_path / "reports"))
+    assert window.audit.output.property("invalid") is False
+
+    def fail_without_details(*args, **kwargs):
+        raise RuntimeError()
+
+    monkeypatch.setattr(desktop_app, "run_audit", fail_without_details)
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert window.audit.message.isVisible()
+    assert "Audyt nie powiódł się" in window.audit.message.text()
+
+
+def test_desktop_failed_collector_explains_empty_results(desktop, monkeypatch):
+    from ai_threat_lab import gui_api
+    from ai_threat_lab.providers import ProviderError
+
+    window, errors = desktop
+
+    def unavailable(_):
+        raise ProviderError("Service unavailable")
+
+    monkeypatch.setattr(gui_api, "assessor", unavailable)
+    monkeypatch.setattr(window, "confirm_network", lambda _: True)
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("gmail"))
+    window.audit.target.setText("test@gmail.com")
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert not errors
+    assert window.views.currentIndex() == 1
+    assert "Analiza celu" in window.results.status.text()
+    assert "z błędami" in window.results.detail_title.text()
+    assert "GMAIL_ACCESS_TOKEN" in window.results.details.toPlainText()
+
+
+def test_desktop_target_modes_and_offline_plan(desktop, tmp_path):
+    window, errors = desktop
+    project = tmp_path / "project"
+    project.mkdir()
+    sample = tmp_path / "example.py"
+    sample.touch()
+    email = tmp_path / "message.eml"
+    email.touch()
+    logs = tmp_path / "events.ssh.jsonl"
+    logs.touch()
+    cases = (
+        ("project", str(project), "Inwentaryzacja zależności", False),
+        ("file", str(sample), "Analiza statyczna kodu Python", False),
+        ("github", "example/project", "jednego commita", True),
+        ("website", "https://example.org", "odpowiedzi HTTPS", True),
+        ("domain", "example.org", "DMARC", True),
+        ("email", str(email), "załączników", False),
+        ("gmail", "test@gmail.com", "filtry Gmail", True),
+        ("logs", str(logs), "OpenSSH", False),
+        ("other", "mail-domain:example.org", "DMARC", True),
+    )
+    assert window.audit.mode.count() == len(cases)
+    for mode, target, tool, remote in cases:
+        window.audit.mode.setCurrentIndex(window.audit.mode.findData(mode))
+        window.audit.target.setText(target)
+        window.audit.preview.click()
+        wait_until_idle(window)
+        assert tool in window.audit.scope_text.text()
+        assert window.audit.disclosure.isVisible() == remote
+    assert not errors
+
+
+def test_desktop_remote_scan_requires_exact_consent(desktop, monkeypatch):
+    from ai_threat_lab_desktop import app as desktop_app
+
+    window, errors = desktop
+    confirmations = []
+    runs = []
+    saved = []
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("domain"))
+    window.audit.target.setText("example.org")
+    window.audit.dkim.setText("test")
+    monkeypatch.setattr(window, "confirm_network", lambda plan: confirmations.append(plan) or False)
+    monkeypatch.setattr(desktop_app, "run_audit", lambda options, *_a, **_kw: runs.append(options))
+    monkeypatch.setattr(window, "audit_saved", saved.append)
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert confirmations[0]["network_destinations"] == ["cloudflare-dns.com"]
+    assert not confirmations[0]["network_called"]
+    assert not runs
+
+    monkeypatch.setattr(window, "confirm_network", lambda _: True)
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert not errors
+    assert len(saved) == 1
+    assert runs[0].allowed_hosts == ("example.org",)
+    assert runs[0].network and runs[0].dkim_selector == "test"
+
+
+@pytest.mark.parametrize(("response_notice", "failed", "title", "details"), [
+    (None, False, "Brak ustaleń w sprawdzonej odpowiedzi HTTPS", "jednej odpowiedzi"),
+    ("Non-200 response body unchecked.", False, "treść HTTP niezbadana", "inny niż HTTP 200"),
+    ("HTML body read incomplete or failed; body unchecked.", False, "treść HTTP niezbadana",
+     "Niepełny lub nieudany"),
+    ("Response is not unambiguously declared text/html; body unchecked.", False,
+     "treść HTTP niezbadana", "text/html"),
+    ("Non-200 response body unchecked.", True, "Audyt zakończył się z błędami",
+     "Brak podstaw do oceny strony"),
+])
+def test_offline_website_result_states(desktop, tmp_path, monkeypatch, response_notice,
+                                       failed, title, details):
+    from ai_threat_lab_desktop import app as desktop_app
+
+    window, errors = desktop
+    target = "https://offline.example.invalid/"
+    notices = ["Only one HTTPS response was checked; redirects are not followed."]
+    if response_notice:
+        notices.append(response_notice)
+    result = {
+        "detailed_findings": [],
+        "failed_components": ["target_assessment"] if failed else [],
+        "scope": {"target": target, "target_kind": "website"},
+        "summary": {"triage_counts": {}, "unique_findings": 0},
+        "not_checked": [{"notice": notice} for notice in notices],
+    }
+    monkeypatch.setattr(desktop_app, "get_audit_results", lambda *_args, **_kwargs: result)
+    window.load_results(tmp_path / "fixture")
+    wait_until_idle(window)
+    assert not errors
+    assert title in window.results.detail_title.text()
+    assert details in window.results.details.toPlainText()
+    if response_notice and not failed:
+        assert "Nie zbadano treści odpowiedzi HTTP" in window.results.status.text()
+
+
+@pytest.mark.parametrize("variant", ["normal", "malformed", "oversized"])
+def test_offline_saved_email_result_states(desktop, tmp_path, monkeypatch, variant):
+    import socket
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("local .eml inspection attempted a network request")
+
+    monkeypatch.setattr(socket, "socket", unexpected)
+    monkeypatch.setattr(socket, "getaddrinfo", unexpected)
+    window, errors = desktop
+    sample = tmp_path / "fixture.eml"
+    content = {
+        "normal": (b"From: fixture@example.invalid\r\nSubject: Local fixture\r\n"
+                   b"\r\nSimple text.\r\n"),
+        "malformed": b"From: fixture@example.invalid\r\nBroken header\r\n\r\nSimple text.\r\n",
+        "oversized": b" " * (1024 * 1024 + 1),
+    }[variant]
+    sample.write_bytes(content)
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("email"))
+    window.audit.target.setText(str(sample))
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert not errors
+    assert window.views.currentIndex() == 1
+    assert sample.read_bytes() == content
+    if variant == "normal":
+        assert window.results.detail_title.text() == "Brak ustaleń w lokalnym pliku .eml"
+        assert "nie potwierdzają nadawcy" in window.results.details.toPlainText()
+    elif variant == "malformed":
+        assert any(
+            finding["rule_code"] == "message_format"
+            for finding in window.loaded_results["detailed_findings"]
+        )
+    else:
+        assert window.loaded_results["failed_components"] == ["target_assessment"]
+        assert ".eml" in window.results.details.toPlainText()
+
+
+def test_offline_test_eml_export_roundtrip(desktop, tmp_path, monkeypatch):
+    import socket
+    from email import policy
+    from email.parser import BytesParser
+
+    from PySide6.QtWidgets import QFileDialog
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("local test email attempted a network request")
+
+    monkeypatch.setattr(socket, "socket", unexpected)
+    monkeypatch.setattr(socket, "getaddrinfo", unexpected)
+    window, errors = desktop
+    assert window.audit.save_test_eml.isHidden()
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("email"))
+    assert not window.audit.save_test_eml.isHidden()
+
+    selected = tmp_path / "lokalny-test"
+    sample = selected.with_suffix(".eml")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(selected), ""))
+    window.audit.save_test_eml.click()
+    assert not errors
+    assert window.task is None
+    assert window.audit.target.text() == str(sample)
+    assert "Wiadomość nie została wysłana." in window.audit.message.text()
+    assert not selected.exists()
+
+    content = sample.read_bytes()
+    message = BytesParser(policy=policy.default).parsebytes(content)
+    assert not message.defects
+    assert message["From"] == "nadawca@example.invalid"
+    assert message["To"] == "odbiorca@example.invalid"
+    assert message["Subject"] == "Lokalny test AI Threat Lab"
+    assert not message.is_multipart()
+    assert message.get_content_type() == "text/plain"
+    assert message.get_content().strip() == (
+        "To przykładowa wiadomość do lokalnego testu. Nie została wysłana."
+    )
+
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert not errors
+    assert window.views.currentIndex() == 1
+    assert window.results.detail_title.text() == "Brak ustaleń w lokalnym pliku .eml"
+    assert sample.read_bytes() == content
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["cancel", "existing-file"])
+def test_offline_test_eml_preserves_existing_input(desktop, tmp_path, monkeypatch, existing):
+    from PySide6.QtWidgets import QFileDialog
+
+    window, errors = desktop
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("email"))
+    window.audit.target.setText("poprzedni.eml")
+    destination = tmp_path / "lokalny-test.eml"
+    if existing:
+        destination.write_bytes(b"original file")
+    selected = str(destination) if existing else ""
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (selected, ""))
+
+    window.audit.save_test_eml.click()
+
+    assert window.task is None
+    assert window.audit.target.text() == "poprzedni.eml"
+    if existing:
+        assert [str(error) for error in errors] == ["Plik już istnieje. Wybierz inną nazwę."]
+        assert destination.read_bytes() == b"original file"
+    else:
+        assert not errors
+        assert list(tmp_path.glob("*.eml")) == []
