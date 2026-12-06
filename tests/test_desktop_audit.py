@@ -453,8 +453,15 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, case):
     from pathlib import Path
 
     from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtGui import QKeySequence
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit, QPlainTextEdit
+    from PySide6.QtWidgets import (
+        QApplication,
+        QDialogButtonBox,
+        QLineEdit,
+        QPlainTextEdit,
+        QPushButton,
+    )
 
     from ai_threat_lab.ai_costs import AIConfig, CostLedger, money
     from ai_threat_lab.assessment import AssessmentFinding, AssessmentResult
@@ -573,6 +580,23 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, case):
 
     monkeypatch.setattr(PersonalKeyEdit, "setText", observe_clearing)
 
+    pasted = []
+    forwarded = []
+    original_key_press = QLineEdit.keyPressEvent
+
+    def fake_paste(field):
+        pasted.append(True)
+        field.insert(keys)
+
+    def observe_key_press(field, event):
+        if any(event.matches(getattr(QKeySequence.StandardKey, name))
+               for name in ("Copy", "Cut", "Paste")):
+            forwarded.append(event.key())
+            return
+        original_key_press(field, event)
+
+    monkeypatch.setattr(PersonalKeyEdit, "paste", fake_paste)
+    monkeypatch.setattr(QLineEdit, "keyPressEvent", observe_key_press)
     consent_errors = []
 
     def respond_to_consent():
@@ -586,9 +610,28 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, case):
             buttons = modal.findChild(QDialogButtonBox)
             previews.append(preview.toPlainText().encode("utf-8"))
             assert key_edit.echoMode() == QLineEdit.EchoMode.Password
-            QTest.keyClick(key_edit, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
-            assert not key_edit.text()
-            key_edit.setText(keys)
+            assert not pasted and not key_edit.text()
+            if case == "decline":
+                QTest.keyClick(key_edit, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+                assert key_edit.text() == keys
+                key_edit.clear()
+                QTest.keyClick(key_edit, Qt.Key.Key_Insert, Qt.KeyboardModifier.ShiftModifier)
+                assert key_edit.text() == keys
+                key_edit.clear()
+                paste_button = next(
+                    button for button in modal.findChildren(QPushButton)
+                    if button.text() == "Wklej klucz"
+                )
+                paste_button.click()
+                assert key_edit.text() == keys
+                assert pasted == [True, True, True]
+                key_edit.selectAll()
+                QTest.keyClick(key_edit, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+                QTest.keyClick(key_edit, Qt.Key.Key_X, Qt.KeyboardModifier.ControlModifier)
+                assert key_edit.text() == keys and not forwarded
+                assert not key_edit.acceptDrops()
+            else:
+                key_edit.setText(keys)
             cancel = next(button for button in buttons.buttons() if button.text() == "Anuluj")
             send = next(button for button in buttons.buttons() if button is not cancel)
             assert cancel.isDefault()
