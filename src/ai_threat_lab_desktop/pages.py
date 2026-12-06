@@ -419,6 +419,8 @@ class ResultsPage(QWidget):
         self.target = label(role="strong", wrap=True)
         self.export = button("Eksportuj raport…", "primary", "download")
         top.addWidget(self.target, 1)
+        self.explain = button("Wyjaśnij raport…")
+        top.addWidget(self.explain)
         top.addWidget(self.export)
         content.addLayout(top)
         metrics = QHBoxLayout()

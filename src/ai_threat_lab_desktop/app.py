@@ -38,7 +38,9 @@ from ai_threat_lab.interactive_menu import validate_output_directory
 from ai_threat_lab.path_utils import clean_user_path, get_unique_audit_directory
 from ai_threat_lab.scan_bundle import compare_bundles, read_bundle
 
+from .explanation_dialog import confirm_explanation
 from .pages import LANGUAGE, MODULES, AuditPage, HistoryPage, ResultsPage, scroll_area
+from .report_explanation import PreparedExplanation, prepare_explanation
 from .targets import (
     TARGET_TYPES,
     AuditFieldError,
@@ -208,6 +210,7 @@ class MainWindow(QMainWindow):
         audit.start.clicked.connect(self.start_audit)
         audit.cancel.clicked.connect(self.cancel_audit)
         self.results.export.clicked.connect(self.export_report)
+        self.results.explain.clicked.connect(self.explain_report)
         self.results.limitations.clicked.connect(self.show_limitations)
         self.history.choose.clicked.connect(self.choose_history_dir)
         self.history.refresh.clicked.connect(self.load_history)
@@ -329,8 +332,8 @@ class MainWindow(QMainWindow):
             self.audit.mode, self.audit.dkim, self.audit.report_language,
             self.audit.recursive, self.audit.osv, self.audit.osv_pages, self.audit.osv_cache,
             self.audit.baseline, self.audit.browse_baseline, self.audit.browse_osv_cache,
-            self.results.export, self.results.limitations, self.history.choose,
-            self.history.refresh, self.history.table,
+            self.results.export, self.results.explain, self.results.limitations,
+            self.history.choose, self.history.refresh, self.history.table,
         ):
             widget.setEnabled(not busy)
         if busy:
@@ -612,6 +615,34 @@ class MainWindow(QMainWindow):
             f'• {item["notice"]}' for item in results["not_checked"]
         ))
         self.text_dialog("Zakres i ograniczenia", self.results.target.text(), "\n\n".join(sections))
+
+    def explain_report(self) -> None:
+        run_dir = self.results.run_dir
+        if run_dir is not None:
+            self.begin(
+                "Przygotowywanie podglądu wyjaśnienia…",
+                lambda _: prepare_explanation(run_dir),
+                self.request_explanation,
+                self.show_error,
+            )
+
+    def request_explanation(self, prepared: PreparedExplanation) -> None:
+        key = confirm_explanation(self, prepared)
+        if key is not None:
+            self.begin(
+                "Oczekiwanie na wyjaśnienie…",
+                lambda _: prepared.send(key),
+                lambda text: self.text_dialog("Wyjaśnienie raportu", "Porada do weryfikacji", text),
+                self.show_explanation_error,
+            )
+
+    def show_explanation_error(self, error: Exception) -> None:
+        self.message_dialog(
+            "Nie uzyskano wyjaśnienia",
+            "Sprawdź klucz, konfigurację i rejestr kosztów. Po próbie wysłania "
+            "rejestr może nadal zawierać rezerwację. Żądanie nie zostanie ponowione.",
+            "error",
+        )
 
     def export_report(self) -> None:
         run_dir = self.results.run_dir
