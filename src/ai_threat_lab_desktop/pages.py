@@ -172,6 +172,8 @@ class AuditPage(QWidget):
         self.add_field_message("target", content)
         self.target_hint = label(role="caption", wrap=True)
         content.addWidget(self.target_hint)
+        self.save_test_eml = button("Zapisz testową wiadomość .eml")
+        content.addWidget(self.save_test_eml, alignment=Qt.AlignmentFlag.AlignLeft)
         self.dkim = QLineEdit()
         self.dkim.setPlaceholderText("np. google")
         self.dkim_label = field("Selektor DKIM (opcjonalny)", self.dkim)
@@ -344,6 +346,7 @@ class AuditPage(QWidget):
         target_type = TARGET_TYPES[mode]
         self.target.setPlaceholderText(target_type.placeholder)
         self.browse_target.setVisible(bool(target_type.picker))
+        self.save_test_eml.setVisible(mode == "email")
         self.target_hint.setText(target_type.hint)
         self.target_hint.setVisible(bool(target_type.hint))
         mail_domain = mode == "domain"

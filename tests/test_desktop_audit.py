@@ -321,3 +321,75 @@ def test_offline_saved_email_result_states(desktop, tmp_path, monkeypatch, varia
     else:
         assert window.loaded_results["failed_components"] == ["target_assessment"]
         assert ".eml" in window.results.details.toPlainText()
+
+
+def test_offline_test_eml_export_roundtrip(desktop, tmp_path, monkeypatch):
+    import socket
+    from email import policy
+    from email.parser import BytesParser
+
+    from PySide6.QtWidgets import QFileDialog
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("local test email attempted a network request")
+
+    monkeypatch.setattr(socket, "socket", unexpected)
+    monkeypatch.setattr(socket, "getaddrinfo", unexpected)
+    window, errors = desktop
+    assert window.audit.save_test_eml.isHidden()
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("email"))
+    assert not window.audit.save_test_eml.isHidden()
+
+    selected = tmp_path / "lokalny-test"
+    sample = selected.with_suffix(".eml")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(selected), ""))
+    window.audit.save_test_eml.click()
+    assert not errors
+    assert window.task is None
+    assert window.audit.target.text() == str(sample)
+    assert "Wiadomość nie została wysłana." in window.audit.message.text()
+    assert not selected.exists()
+
+    content = sample.read_bytes()
+    message = BytesParser(policy=policy.default).parsebytes(content)
+    assert not message.defects
+    assert message["From"] == "nadawca@example.invalid"
+    assert message["To"] == "odbiorca@example.invalid"
+    assert message["Subject"] == "Lokalny test AI Threat Lab"
+    assert not message.is_multipart()
+    assert message.get_content_type() == "text/plain"
+    assert message.get_content().strip() == (
+        "To przykładowa wiadomość do lokalnego testu. Nie została wysłana."
+    )
+
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert not errors
+    assert window.views.currentIndex() == 1
+    assert window.results.detail_title.text() == "Brak ustaleń w lokalnym pliku .eml"
+    assert sample.read_bytes() == content
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["cancel", "existing-file"])
+def test_offline_test_eml_preserves_existing_input(desktop, tmp_path, monkeypatch, existing):
+    from PySide6.QtWidgets import QFileDialog
+
+    window, errors = desktop
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("email"))
+    window.audit.target.setText("poprzedni.eml")
+    destination = tmp_path / "lokalny-test.eml"
+    if existing:
+        destination.write_bytes(b"original file")
+    selected = str(destination) if existing else ""
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (selected, ""))
+
+    window.audit.save_test_eml.click()
+
+    assert window.task is None
+    assert window.audit.target.text() == "poprzedni.eml"
+    if existing:
+        assert [str(error) for error in errors] == ["Plik już istnieje. Wybierz inną nazwę."]
+        assert destination.read_bytes() == b"original file"
+    else:
+        assert not errors
+        assert list(tmp_path.glob("*.eml")) == []

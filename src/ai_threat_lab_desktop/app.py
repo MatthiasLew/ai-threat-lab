@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Callable
+from email.message import EmailMessage
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
@@ -199,6 +200,7 @@ class MainWindow(QMainWindow):
         audit.baseline.textChanged.connect(lambda: audit.clear_field_error("baseline"))
         audit.osv_cache.textChanged.connect(lambda: audit.clear_field_error("osv_cache"))
         audit.browse_target.clicked.connect(self.choose_target)
+        audit.save_test_eml.clicked.connect(self.save_test_eml)
         audit.browse_output.clicked.connect(self.choose_report_dir)
         audit.browse_baseline.clicked.connect(self.choose_baseline)
         audit.browse_osv_cache.clicked.connect(self.choose_osv_cache)
@@ -249,6 +251,41 @@ class MainWindow(QMainWindow):
         if selected:
             self.audit.target.setText(selected)
 
+    def save_test_eml(self) -> None:
+        options = QFileDialog.Option
+        selected, _ = QFileDialog.getSaveFileName(
+            self, "Zapisz testową wiadomość .eml", "lokalny-test.eml",
+            TARGET_TYPES["email"].filter,
+            options=options.DontUseNativeDialog | options.DontConfirmOverwrite,
+        )
+        if not selected:
+            return
+
+        path = Path(selected)
+        if path.suffix.lower() != ".eml":
+            path = path.with_name(path.name + ".eml")
+
+        message = EmailMessage()
+        message["From"] = "nadawca@example.invalid"
+        message["To"] = "odbiorca@example.invalid"
+        message["Date"] = "Thu, 01 Jan 2026 00:00:00 +0000"
+        message["Subject"] = "Lokalny test AI Threat Lab"
+        message.set_content(
+            "To przykładowa wiadomość do lokalnego testu. Nie została wysłana."
+        )
+        try:
+            with path.open("xb") as output:
+                output.write(message.as_bytes())
+        except FileExistsError:
+            self.show_error(ValueError("Plik już istnieje. Wybierz inną nazwę."))
+            return
+        except OSError:
+            self.show_error(ValueError("Nie można zapisać pliku .eml w wybranym miejscu."))
+            return
+
+        self.audit.target.setText(str(path))
+        notice(self.audit.message, "Zapisano lokalny plik testowy. Wiadomość nie została wysłana.")
+
     def choose_report_dir(self) -> None:
         selected = self.directory_dialog("Wybierz katalog raportów", self.audit.output.text())
         if selected:
@@ -287,8 +324,8 @@ class MainWindow(QMainWindow):
     def set_busy(self, busy: bool) -> None:
         for widget in (
             *self.navigation.buttons(), self.audit.preview, self.audit.start,
-            self.audit.browse_target, self.audit.browse_output, self.audit.target,
-            self.audit.output, self.audit.profile, self.audit.limit,
+            self.audit.browse_target, self.audit.save_test_eml, self.audit.browse_output,
+            self.audit.target, self.audit.output, self.audit.profile, self.audit.limit,
             self.audit.mode, self.audit.dkim, self.audit.report_language,
             self.audit.recursive, self.audit.osv, self.audit.osv_pages, self.audit.osv_cache,
             self.audit.baseline, self.audit.browse_baseline, self.audit.browse_osv_cache,
