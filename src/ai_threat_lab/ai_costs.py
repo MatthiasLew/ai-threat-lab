@@ -638,14 +638,12 @@ class OpenAIResponses:
 
     PROVIDER_ID = "openai"
 
-    def __init__(self, client, *, text_format=None):
+    def __init__(self, client, *, text_format=None, api_key=None):
         self.client = client
         self.text_format = text_format
+        self._api_key = api_key
 
-    def respond(self, model, instructions, prompt, max_output_tokens):
-        token = os.environ.get("OPENAI_API_KEY")
-        if not token:
-            raise ProviderError("OPENAI_API_KEY is missing")
+    def request_body(self, model, instructions, prompt, max_output_tokens):
         payload = {
             "model": model,
             "instructions": instructions,
@@ -657,7 +655,25 @@ class OpenAIResponses:
         }
         if self.text_format is not None:
             payload["text"] = {"format": self.text_format}
-        body = json.dumps(payload).encode()
+        return json.dumps(payload).encode()
+
+    def respond(self, model, instructions, prompt, max_output_tokens):
+        token = self._api_key if self._api_key is not None else os.environ.get("OPENAI_API_KEY")
+        if not token:
+            raise ProviderError("OPENAI_API_KEY is missing")
+        body = self.request_body(model, instructions, prompt, max_output_tokens)
+        if self._api_key is None:
+            return self._respond(body, token)
+        try:
+            text, inputs, outputs = self._respond(body, token)
+            if token in text:
+                raise ProviderError("AI response did not pass validation")
+            return text, inputs, outputs
+        except Exception:
+            # This caller supplied an ephemeral key. Never forward transport details.
+            raise ProviderError("Report explanation provider request failed") from None
+
+    def _respond(self, body, token):
         response = self.client.request(
             "https://api.openai.com/v1/responses",
             method="POST",
