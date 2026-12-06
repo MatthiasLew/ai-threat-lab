@@ -247,3 +247,77 @@ def test_desktop_remote_scan_requires_exact_consent(desktop, monkeypatch):
     assert len(saved) == 1
     assert runs[0].allowed_hosts == ("example.org",)
     assert runs[0].network and runs[0].dkim_selector == "test"
+
+
+@pytest.mark.parametrize(("response_notice", "failed", "title", "details"), [
+    (None, False, "Brak ustaleń w sprawdzonej odpowiedzi HTTPS", "jednej odpowiedzi"),
+    ("Non-200 response body unchecked.", False, "treść HTTP niezbadana", "inny niż HTTP 200"),
+    ("HTML body read incomplete or failed; body unchecked.", False, "treść HTTP niezbadana",
+     "Niepełny lub nieudany"),
+    ("Response is not unambiguously declared text/html; body unchecked.", False,
+     "treść HTTP niezbadana", "text/html"),
+    ("Non-200 response body unchecked.", True, "Audyt zakończył się z błędami",
+     "Brak podstaw do oceny strony"),
+])
+def test_offline_website_result_states(desktop, tmp_path, monkeypatch, response_notice,
+                                       failed, title, details):
+    from ai_threat_lab_desktop import app as desktop_app
+
+    window, errors = desktop
+    target = "https://offline.example.invalid/"
+    notices = ["Only one HTTPS response was checked; redirects are not followed."]
+    if response_notice:
+        notices.append(response_notice)
+    result = {
+        "detailed_findings": [],
+        "failed_components": ["target_assessment"] if failed else [],
+        "scope": {"target": target, "target_kind": "website"},
+        "summary": {"triage_counts": {}, "unique_findings": 0},
+        "not_checked": [{"notice": notice} for notice in notices],
+    }
+    monkeypatch.setattr(desktop_app, "get_audit_results", lambda *_args, **_kwargs: result)
+    window.load_results(tmp_path / "fixture")
+    wait_until_idle(window)
+    assert not errors
+    assert title in window.results.detail_title.text()
+    assert details in window.results.details.toPlainText()
+    if response_notice and not failed:
+        assert "Nie zbadano treści odpowiedzi HTTP" in window.results.status.text()
+
+
+@pytest.mark.parametrize("variant", ["normal", "malformed", "oversized"])
+def test_offline_saved_email_result_states(desktop, tmp_path, monkeypatch, variant):
+    import socket
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("local .eml inspection attempted a network request")
+
+    monkeypatch.setattr(socket, "socket", unexpected)
+    monkeypatch.setattr(socket, "getaddrinfo", unexpected)
+    window, errors = desktop
+    sample = tmp_path / "fixture.eml"
+    content = {
+        "normal": (b"From: fixture@example.invalid\r\nSubject: Local fixture\r\n"
+                   b"\r\nSimple text.\r\n"),
+        "malformed": b"From: fixture@example.invalid\r\nBroken header\r\n\r\nSimple text.\r\n",
+        "oversized": b" " * (1024 * 1024 + 1),
+    }[variant]
+    sample.write_bytes(content)
+    window.audit.mode.setCurrentIndex(window.audit.mode.findData("email"))
+    window.audit.target.setText(str(sample))
+    window.audit.start.click()
+    wait_until_idle(window)
+    assert not errors
+    assert window.views.currentIndex() == 1
+    assert sample.read_bytes() == content
+    if variant == "normal":
+        assert window.results.detail_title.text() == "Brak ustaleń w lokalnym pliku .eml"
+        assert "nie potwierdzają nadawcy" in window.results.details.toPlainText()
+    elif variant == "malformed":
+        assert any(
+            finding["rule_code"] == "message_format"
+            for finding in window.loaded_results["detailed_findings"]
+        )
+    else:
+        assert window.loaded_results["failed_components"] == ["target_assessment"]
+        assert ".eml" in window.results.details.toPlainText()
