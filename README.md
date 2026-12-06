@@ -129,9 +129,8 @@ Security-log routing accepts `.auth.jsonl` and `.ssh.jsonl` exports.
 Advanced audit options include the report language, baseline comparison, nested
 dependency inventory, and explicitly approved OSV queries with optional SQLite caching.
 
-The Tools tab generates forms from the CLI commands, including saved-evidence
-review, batches, training, optional AI and configuration diagnostics. Interactive
-commands accept responses in the output panel. To compare saved findings, select
+The Tools tab runs fixed offline diagnostics for version, installation, and local setup.
+A successful setup check does not validate provider accounts or readiness. To compare saved findings, select
 two verified single scans in History.
 
 The desktop acceptance tests exercise the real local services and child processes.

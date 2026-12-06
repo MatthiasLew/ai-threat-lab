@@ -1,20 +1,16 @@
-"""Desktop forms backed by the existing CLI argument definitions."""
+"""Fixed, offline diagnostics available from the desktop Tools tab."""
 
-import argparse
 import codecs
 import json
+import os
 import sys
 from pathlib import Path
+from types import MappingProxyType
 
-from PySide6.QtCore import QProcess, Qt, Signal
+from PySide6.QtCore import QProcess, QProcessEnvironment, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QFileDialog,
-    QFormLayout,
     QHBoxLayout,
-    QLayout,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -23,130 +19,81 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ai_threat_lab.agent_cli import build_parser as build_agent_parser
-from ai_threat_lab.cli import build_parser
-from ai_threat_lab.dependency_paths import linked
-from ai_threat_lab.models import ValidationError
-from ai_threat_lab.path_utils import clean_user_path
+from .pages import page_heading, page_layout
+from .widgets import button, label, notice, panel
 
-from .pages import field, page_heading, page_layout, scroll_area
-from .widgets import ComboBox, button, label, notice, panel
-
-INTERACTIVE = {
-    ("menu",), ("console",), ("interactive",), ("training-run",), ("agent", "mcp", "serve"),
-}
-DIRECTORY_FIELDS = {
-    "root", "download_dir", "bundle", "batch", "source_root", "baseline",
-    "run", "previous", "current",
-}
-MCP_COMMAND = ("agent", "mcp", "serve")
-REPORT_COMMANDS = {
-    ("scan",), ("scan-batch",), ("inspect",), ("console",), ("menu",), ("agent", "scan"),
-}
+# Tuples are complete argv, including any required safety-relevant options.
+OFFLINE_TOOLS = MappingProxyType({
+    ("--version",): "Pokaż wersję programu.",
+    ("doctor", "--installation"): "Sprawdź lokalną instalację programu.",
+    ("setup-check",): "Sprawdź lokalny stan konfiguracji i zakres dalszej weryfikacji.",
+})
+BLOCKED = (
+    "Narzędzia działają offline. Dostępne są wyłącznie zatwierdzone polecenia lokalne. "
+    "Polecenia sieciowe, płatne i wymagające poświadczeń są zablokowane."
+)
+_CLI_ENTRY = (
+    "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); "
+    "runpy.run_module('ai_threat_lab',run_name='__main__',alter_sys=True)"
+)
 
 
-class ToolFieldError(ValidationError):
-    def __init__(self, field: str, message: str) -> None:
-        super().__init__(message)
-        self.field = field
+def offline_process_environment() -> QProcessEnvironment:
+    """Pass only OS data required to start Python, without provider or Python settings."""
+    env = QProcessEnvironment()
+    if sys.platform == "win32":
+        root = os.environ.get("SystemRoot", r"C:\Windows")
+        env.insert("SystemRoot", root)
+        # Qt may otherwise copy PATH from the parent on Windows.
+        env.insert("PATH", str(Path(root) / "System32"))
+    return env
 
 
-def command_catalog() -> dict[tuple[str, ...], tuple[str, tuple[argparse.Action, ...]]]:
-    """Keep the CLI parser as the source of truth for available actions and options."""
-    catalog = {}
-
-    def visit(parser, prefix=(), help_text=""):
-        subcommands = next(
-            (action for action in parser._actions
-             if isinstance(action, argparse._SubParsersAction)),
-            None,
-        )
-        if subcommands is None:
-            fields = tuple(action for action in parser._actions if action.dest != "help")
-            catalog[prefix] = (help_text, fields)
-            return
-        descriptions = {entry.dest: entry.help for entry in subcommands._choices_actions}
-        for name, child in subcommands.choices.items():
-            description = descriptions.get(name, help_text)
-            visit(child, (*prefix, name), description)
-
-    visit(build_parser())
-    catalog.pop(("agent",))
-    visit(build_agent_parser(), ("agent",), "Lokalna operacja agenta i dowody z audytu")
-    catalog[("--version",)] = ("Pokaż wersję programu", ())
-    return catalog
-
-
-def command_arguments(
-    command: tuple[str, ...], actions: tuple[argparse.Action, ...], values: dict,
-    config: str = "",
-) -> list[str]:
-    flags = []
-    positional = []
-    for action in actions:
-        value = values.get(action.dest)
-        if action.nargs == 0:
-            if value:
-                flags.append(action.option_strings[-1])
-            continue
-        multiple = isinstance(action, argparse._AppendAction) or action.nargs in ("+", "*")
-        words = (value or "").splitlines() if multiple else [value or ""]
-        normalize = clean_user_path if action.type is Path else str.strip
-        words = [word for item in words if (word := normalize(item))]
-        name = action.option_strings[-1] if action.option_strings else action.dest
-        if action.required and not words and action.nargs != "?":
-            raise ToolFieldError(action.dest, f"Uzupełnij pole {name}.")
-        for word in words:
-            try:
-                parsed = action.type(word) if action.type else word
-            except (TypeError, ValueError, argparse.ArgumentTypeError) as error:
-                expected = "Podaj liczbę całkowitą." if action.type is int else "Sprawdź format."
-                raise ToolFieldError(action.dest, f"Pole {name}: {expected}") from error
-            if action.choices and parsed not in action.choices:
-                raise ToolFieldError(action.dest, f"Wybierz dostępną wartość pola {name}.")
-        if action.option_strings:
-            flags.extend(f"{action.option_strings[-1]}={word}" for word in words)
-        else:
-            positional.extend(words)
-    if any(value.startswith("-") for value in positional):
-        flags.append("--")
-    config = clean_user_path(config)
-    global_options = [f"--config={config}"] if config else []
-    return [*global_options, *command, *flags, *positional]
+def setup_status(output: str) -> str:
+    """Describe a completed local preflight without claiming provider readiness."""
+    try:
+        report = json.loads(output)
+    except json.JSONDecodeError:
+        report = None
+    if isinstance(report, dict) and report.get("mode") == "local_setup_check":
+        status = report.get("status")
+        if status == "configuration_needed":
+            return "Sprawdzono lokalnie: konfiguracja wymaga uzupełnienia. Usługi niezweryfikowane."
+        if status == "local_configuration_valid":
+            return "Konfiguracja poprawna lokalnie. Usługi niezweryfikowane."
+        if status == "installation_inconsistent":
+            return "Sprawdzono lokalnie: instalacja niespójna. Usługi niezweryfikowane."
+    return "Nie można potwierdzić wyniku diagnostyki. Usługi niezweryfikowane."
 
 
 class ToolsPage(QWidget):
-    """Choose one supported command, fill in arguments, and read its output."""
-
-    reports_changed = Signal()
+    """Run a fixed diagnostic command and display its output."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.catalog = command_catalog()
-        self.editors = {}
-        self.command = None
+        self.command: tuple[str, ...] | None = None
+        self.active_command: tuple[str, ...] | None = None
         self.process = QProcess(self)
         python = Path(sys.executable)
         self.python = str(python.with_name("python.exe")
                           if python.name.lower() == "pythonw.exe" else python)
+        self.process.setProcessEnvironment(offline_process_environment())
         self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        self.process.started.connect(self.started)
+        self.process.started.connect(self.process.closeWriteChannel)
         self.process.readyReadStandardOutput.connect(self.read_output)
         self.process.finished.connect(self.finished)
         self.process.errorOccurred.connect(self.process_error)
         self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
         layout = page_layout(self)
-        layout.addLayout(page_heading(
-            "Narzędzia", "Wybierz funkcję terminalową i podaj parametry w formularzu.",
-        ))
+        layout.addLayout(page_heading("Narzędzia", BLOCKED))
         split = QSplitter()
         split.setChildrenCollapsible(False)
         catalog_panel, catalog_layout = panel(14)
         catalog_panel.setMinimumWidth(220)
         self.search = QLineEdit()
         self.search.setAccessibleName("Szukaj narzędzia")
-        self.search.setPlaceholderText("Szukaj, np. SARIF lub AI")
+        self.search.setPlaceholderText("Szukaj diagnostyki")
         catalog_layout.addWidget(self.search)
         self.commands = QListWidget()
         self.commands.setAccessibleName("Polecenia")
@@ -158,26 +105,12 @@ class ToolsPage(QWidget):
         self.description = label(role="muted", wrap=True)
         tool_layout.addWidget(self.title)
         tool_layout.addWidget(self.description)
-        self.form = QFormLayout()
-        self.form.setContentsMargins(4, 4, 8, 4)
-        self.form.setVerticalSpacing(8)
-        self.form.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
-        self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.form_widget = QWidget()
-        self.form_widget.setLayout(self.form)
-        options = scroll_area(self.form_widget)
-        options.setMinimumHeight(124)
-        tool_layout.addWidget(options, 2)
         actions = QHBoxLayout()
         self.status = label(role="muted", wrap=True)
         self.start = button("Uruchom", "primary", "play")
-        self.copy_mcp = button("Kopiuj konfigurację MCP")
-        self.copy_mcp.hide()
         self.stop = button("Przerwij")
         self.stop.setEnabled(False)
         actions.addWidget(self.status, 1)
-        actions.addWidget(self.copy_mcp)
         actions.addWidget(self.stop)
         actions.addWidget(self.start)
         tool_layout.addLayout(actions)
@@ -189,21 +122,14 @@ class ToolsPage(QWidget):
         self.output.setAccessibleName("Wynik polecenia")
         self.output.setPlaceholderText("Wynik uruchomionego polecenia")
         self.output.setMaximumBlockCount(4000)
-        tool_layout.addWidget(self.output, 3)
-        self.input = QLineEdit()
-        self.input.setAccessibleName("Odpowiedź na pytanie programu")
-        self.input.setPlaceholderText("Wpisz odpowiedź i naciśnij Enter")
-        self.input.hide()
-        tool_layout.addWidget(self.input)
+        tool_layout.addWidget(self.output, 1)
         split.addWidget(tool_panel)
         split.setSizes([255, 705])
         layout.addWidget(split, 1)
         self.search.textChanged.connect(self.filter_commands)
         self.commands.currentItemChanged.connect(self.choose_command)
         self.start.clicked.connect(self.run_command)
-        self.copy_mcp.clicked.connect(self.copy_mcp_config)
         self.stop.clicked.connect(self.stop_command)
-        self.input.returnPressed.connect(self.send_line)
         self.filter_commands()
 
     @property
@@ -211,13 +137,12 @@ class ToolsPage(QWidget):
         return self.process.state() != QProcess.ProcessState.NotRunning
 
     def filter_commands(self) -> None:
-        previous = self.command or ("doctor",)
+        previous = self.command
         query = self.search.text().strip().casefold()
         self.commands.clear()
         selected = 0
-        for command in sorted(self.catalog):
+        for command, description in OFFLINE_TOOLS.items():
             name = " ".join(command)
-            description, _ = self.catalog[command]
             if query not in (name + " " + description).casefold():
                 continue
             item = QListWidgetItem(name)
@@ -230,169 +155,40 @@ class ToolsPage(QWidget):
 
     def choose_command(self, item, _previous) -> None:
         self.command = tuple(item.data(Qt.ItemDataRole.UserRole)) if item else None
-        while self.form.rowCount():
-            self.form.removeRow(0)
-        self.editors.clear()
-        self.config = None
-        self.start.setEnabled(item is not None)
-        self.copy_mcp.setVisible(self.command == MCP_COMMAND)
+        self.start.setEnabled(self.command in OFFLINE_TOOLS)
         notice(self.error, "")
-        if self.command is None:
+        if self.command not in OFFLINE_TOOLS:
             self.title.setText("Brak pasujących narzędzi")
-            self.description.clear()
+            self.description.setText(BLOCKED)
             return
-        description, actions = self.catalog[self.command]
         self.title.setText(" ".join(self.command))
-        self.description.setText(description)
-        for action in actions:
-            self.add_argument(action)
-        if self.command[0] not in {"agent", "--version"}:
-            self.config = QLineEdit()
-            self.config.setPlaceholderText("Opcjonalny plik konfiguracji dostawców JSON")
-            self.form.addRow(field("Konfiguracja (--config)", self.config), self.path_input(
-                self.config, "config",
-            ))
-
-    def add_argument(self, action: argparse.Action) -> None:
-        name = action.option_strings[-1] if action.option_strings else action.dest
-        title = f"{name} *" if action.required and action.nargs != "?" else name
-        multiple = isinstance(action, argparse._AppendAction) or action.nargs in ("+", "*")
-        if action.nargs == 0:
-            editor = QCheckBox()
-            editor.setMinimumHeight(25)
-            widget = editor
-        elif action.choices:
-            editor = ComboBox()
-            editor.setMinimumHeight(36)
-            if not action.required:
-                editor.addItem("Domyślna wartość", "")
-            for value in action.choices:
-                editor.addItem(str(value), str(value))
-            widget = editor
-        else:
-            editor = QPlainTextEdit() if multiple else QLineEdit()
-            if multiple:
-                editor.setPlaceholderText("Jedna wartość na wiersz")
-                editor.setFixedHeight(58)
-            else:
-                editor.setMinimumHeight(36)
-                if action.default is not None and action.default != argparse.SUPPRESS:
-                    editor.setPlaceholderText(str(action.default))
-            widget = self.path_input(editor, action.dest) if action.type is Path else editor
-        if action.help and action.help != argparse.SUPPRESS:
-            editor.setToolTip(action.help)
-        self.editors[action.dest] = editor
-        if isinstance(editor, (QLineEdit, QPlainTextEdit)):
-            editor.textChanged.connect(lambda: self.clear_argument_error(editor))
-        self.form.addRow(field(title, editor), widget)
-
-    def path_input(self, editor, name: str) -> QWidget:
-        row = QWidget()
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(editor, 1)
-        browse = button("Wybierz…", glyph="folder")
-        browse.setMinimumHeight(36)
-        browse.clicked.connect(lambda: self.pick_path(editor, name))
-        layout.addWidget(browse)
-        return row
-
-    def pick_path(self, editor, name: str) -> None:
-        options = QFileDialog.Option.DontUseNativeDialog
-        if name in DIRECTORY_FIELDS:
-            selected = QFileDialog.getExistingDirectory(self, "Wybierz katalog", options=options)
-        elif name in {"output", "output_dir"} or (
-            name == "key_file" and self.command == ("training-event-keygen",)
-        ):
-            selected, _ = QFileDialog.getSaveFileName(
-                self, "Podaj ścieżkę zapisu", options=options,
-            )
-        else:
-            selected, _ = QFileDialog.getOpenFileName(self, "Wybierz plik", options=options)
-        if selected and isinstance(editor, QPlainTextEdit):
-            editor.appendPlainText(selected)
-        elif selected:
-            editor.setText(selected)
-
-    def argument_value(self, editor):
-        if isinstance(editor, QCheckBox):
-            return editor.isChecked()
-        if isinstance(editor, ComboBox):
-            return editor.currentData()
-        if isinstance(editor, QPlainTextEdit):
-            return editor.toPlainText()
-        return editor.text()
-
-    def clear_argument_error(self, editor) -> None:
-        if editor.property("invalid"):
-            self.mark_invalid(editor, False)
-            notice(self.error, "")
-
-    @staticmethod
-    def mark_invalid(editor, invalid: bool) -> None:
-        editor.setProperty("invalid", invalid)
-        editor.style().unpolish(editor)
-        editor.style().polish(editor)
-        editor.update()
-
-    def show_argument_error(self, error: ValidationError) -> None:
-        if isinstance(error, ToolFieldError):
-            editor = self.editors[error.field]
-            self.mark_invalid(editor, True)
-            editor.setFocus()
-        notice(self.error, str(error), "error")
-
-    def copy_mcp_config(self) -> None:
-        raw = clean_user_path(self.editors["root"].text())
-        root = Path(raw).expanduser().absolute()
-        if not raw or linked(root) or not root.is_dir():
-            self.show_argument_error(ToolFieldError("root", "Wybierz istniejący katalog projektu."))
-            return
-        args = ["-m", "ai_threat_lab", *MCP_COMMAND, "--root", str(root)]
-        config = {"mcpServers": {"ai-threat-lab": {"command": self.python, "args": args}}}
-        QApplication.clipboard().setText(json.dumps(config, indent=2, ensure_ascii=False))
-        notice(self.error, "")
-        self.status.setText("Skopiowano konfigurację MCP.")
+        self.description.setText(OFFLINE_TOOLS[self.command])
 
     def run_command(self) -> None:
-        if self.command is None or self.running:
+        if self.running:
             return
-        try:
-            values = {key: self.argument_value(editor) for key, editor in self.editors.items()}
-            args = command_arguments(
-                self.command, self.catalog[self.command][1], values,
-                self.config.text() if self.config else "",
-            )
-        except ValidationError as error:
-            self.show_argument_error(error)
+        # Check the entire argv again at the execution boundary.
+        if self.command not in OFFLINE_TOOLS:
+            notice(self.error, BLOCKED, "error")
             return
+        self.active_command = self.command
         notice(self.error, "")
         self.output.clear()
         self.decoder.reset()
         self.set_running(True)
-        self.process.start(self.python, ["-X", "utf8", "-u", "-m", "ai_threat_lab", *args])
+        package_root = str(Path(__file__).resolve().parents[1])
+        self.process.start(
+            self.python, ["-I", "-B", "-X", "utf8", "-u", "-c", _CLI_ENTRY,
+                          package_root, *self.active_command],
+        )
 
     def set_running(self, running: bool) -> None:
         self.commands.setEnabled(not running)
         self.search.setEnabled(not running)
-        self.start.setEnabled(not running and self.command is not None)
-        self.copy_mcp.setEnabled(not running)
+        self.start.setEnabled(not running and self.command in OFFLINE_TOOLS)
         self.stop.setEnabled(running)
-        self.form_widget.setEnabled(not running)
-        self.input.setVisible(running and self.command in INTERACTIVE)
         if running:
             self.status.setText("Polecenie w toku…")
-
-    def started(self) -> None:
-        if self.command not in INTERACTIVE:
-            self.process.closeWriteChannel()
-        else:
-            self.input.setFocus()
-
-    def send_line(self) -> None:
-        if self.running and self.command in INTERACTIVE:
-            self.process.write((self.input.text() + "\n").encode("utf-8"))
-            self.input.clear()
 
     def stop_command(self) -> None:
         if self.running:
@@ -411,15 +207,17 @@ class ToolsPage(QWidget):
         self.set_running(False)
         if exit_status == QProcess.ExitStatus.CrashExit:
             self.status.setText("Polecenie przerwane")
-        elif exit_code == 0:
-            self.status.setText("Polecenie zakończone")
-        else:
+        elif exit_code != 0:
             self.status.setText(f"Kod zakończenia {exit_code} · sprawdź wynik")
-        if self.command in REPORT_COMMANDS:
-            self.reports_changed.emit()
+        elif self.active_command == ("setup-check",):
+            self.status.setText(setup_status(self.output.toPlainText()))
+        else:
+            self.status.setText("Polecenie zakończone")
+        self.active_command = None
 
     def process_error(self, error) -> None:
         if error == QProcess.ProcessError.FailedToStart:
+            self.active_command = None
             self.set_running(False)
             self.status.clear()
             notice(self.error, self.process.errorString(), "error")

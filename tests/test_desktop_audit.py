@@ -247,30 +247,3 @@ def test_desktop_remote_scan_requires_exact_consent(desktop, monkeypatch):
     assert len(saved) == 1
     assert runs[0].allowed_hosts == ("example.org",)
     assert runs[0].network and runs[0].dkim_selector == "test"
-
-
-def test_tools_run_cli_and_send_interactive_input(desktop):
-    window, errors = desktop
-    tools = window.tools
-    assert {("review-sarif",), ("ai-review",), ("scan-batch",), ("agent", "mcp", "serve")} <= (
-        tools.catalog.keys()
-    )
-    window.select_page(3)
-    tools.search.setText("doctor")
-    assert tools.command == ("doctor",)
-    tools.editors["installation"].setChecked(True)
-    tools.start.click()
-    wait_for(lambda: not tools.running)
-    assert "distribution" in tools.output.toPlainText()
-    tools.search.setText("console")
-    for index in range(tools.commands.count()):
-        if tools.commands.item(index).text() == "console":
-            tools.commands.setCurrentRow(index)
-            break
-    assert tools.command == ("console",)
-    tools.start.click()
-    wait_for(lambda: "0. Exit" in tools.output.toPlainText())
-    tools.input.setText("0")
-    tools.input.returnPressed.emit()
-    wait_for(lambda: not tools.running)
-    assert not errors

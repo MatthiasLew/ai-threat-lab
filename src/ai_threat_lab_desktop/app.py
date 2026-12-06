@@ -212,7 +212,6 @@ class MainWindow(QMainWindow):
         self.history.open.clicked.connect(self.open_history_run)
         self.history.table.cellDoubleClicked.connect(lambda *_: self.open_history_run())
         self.history.compare.clicked.connect(self.compare_history_runs)
-        self.tools.reports_changed.connect(self.refresh_history_after_tool)
 
     def select_page(self, index: int) -> None:
         self.navigation.button(index).setChecked(True)
@@ -474,11 +473,6 @@ class MainWindow(QMainWindow):
         selected = self.directory_dialog("Wybierz katalog historii", str(self.history.root))
         if selected:
             self.set_history_dir(Path(selected))
-            self.load_history()
-
-    def refresh_history_after_tool(self) -> None:
-        self.history_loaded = False
-        if self.views.currentIndex() == 2 and self.task is None:
             self.load_history()
 
     def load_history(self) -> None:

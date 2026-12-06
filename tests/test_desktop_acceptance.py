@@ -2,7 +2,6 @@
 
 import json
 import os
-from pathlib import Path
 from time import monotonic, sleep
 
 import pytest
@@ -106,32 +105,6 @@ def test_real_native_project_options_and_baseline(desktop, tmp_path):
     assert bundle["documents"]["comparison.json"]["comparable"]
 
 
-def choose_command(window, name):
-    window.select_page(3)
-    window.tools.search.setText(name)
-    for index in range(window.tools.commands.count()):
-        if window.tools.commands.item(index).text() == name:
-            window.tools.commands.setCurrentRow(index)
-            break
-    assert window.tools.command == tuple(name.split())
-    return window.tools
-
-
-def test_real_tool_validation_and_sarif(desktop):
-    tools = choose_command(desktop, "review-sarif")
-    source = Path(__file__).parent / "fixtures" / "external_sarif" / "bandit.sarif"
-    tools.editors["path"].setText(str(source))
-    tools.editors["max_entries"].setText("bad")
-    tools.start.click()
-    assert not tools.running
-    assert tools.editors["max_entries"].property("invalid") is True
-    tools.editors["max_entries"].setText("10")
-    tools.start.click()
-    wait_for(lambda: not tools.running)
-    assert tools.status.text() == "Polecenie zakończone", tools.output.toPlainText()
-    assert tools.output.toPlainText()
-
-
 def test_real_batch_history_and_pdf(desktop, tmp_path):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication, QFileDialog
@@ -139,18 +112,16 @@ def test_real_batch_history_and_pdf(desktop, tmp_path):
     desktop.select_page(2)
     wait_for(lambda: desktop.task is None)
     assert desktop.history.table.rowCount() == 0
-    tools = choose_command(desktop, "scan-batch")
+    from ai_threat_lab.batch_scan import run_batch
+
     sources = []
     for name in ("first.py", "second.py"):
         source = tmp_path / name
         source.write_text("answer = 42\n", encoding="utf-8")
         sources.append(str(source))
-    tools.editors["targets"].setPlainText("\n".join(sources))
     batch = desktop.history.root / "actual-batch"
-    tools.editors["output_dir"].setText(str(batch))
-    tools.start.click()
-    wait_for(lambda: not tools.running)
-    assert tools.status.text() == "Polecenie zakończone", tools.output.toPlainText()
+    run_batch(sources, batch)
+    desktop.history_loaded = False
 
     desktop.select_page(2)
     wait_for(lambda: desktop.task is None)
@@ -187,45 +158,6 @@ def test_real_batch_history_and_pdf(desktop, tmp_path):
         select_timer.stop()
         confirmation_timer.stop()
     assert report_file.read_bytes().startswith(b"%PDF")
-
-
-def test_real_local_training_tool(desktop, tmp_path):
-    tools = choose_command(desktop, "campaign-demo")
-    tools.editors["scenario"].setText("email_training")
-    report = tmp_path / "rehearsal.json"
-    tools.editors["output"].setText(str(report))
-    tools.start.click()
-    wait_for(lambda: not tools.running)
-    assert tools.status.text() == "Polecenie zakończone", tools.output.toPlainText()
-    payload = json.loads(report.read_text(encoding="utf-8"))
-    assert payload
-
-
-def test_real_mcp_stdio_from_desktop(desktop, tmp_path):
-    from PySide6.QtCore import QProcess
-    from PySide6.QtWidgets import QApplication
-
-    tools = choose_command(desktop, "agent mcp serve")
-    tools.editors["root"].setText(str(tmp_path))
-    tools.copy_mcp.click()
-    config = json.loads(QApplication.clipboard().text())["mcpServers"]["ai-threat-lab"]
-    assert config["args"][-2:] == ["--root", str(tmp_path)]
-    tools.start.click()
-    wait_for(lambda: tools.process.state() == QProcess.ProcessState.Running)
-    for request in (
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {}}},
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-    ):
-        tools.input.setText(json.dumps(request))
-        tools.input.returnPressed.emit()
-    wait_for(lambda: "security_capabilities" in tools.output.toPlainText())
-    tools.process.closeWriteChannel()
-    wait_for(lambda: not tools.running)
-    responses = [json.loads(line) for line in tools.output.toPlainText().splitlines()]
-    assert responses[0]["result"]["protocolVersion"] == "2025-06-18"
-    assert any(row["name"] == "security_scan" for row in responses[1]["result"]["tools"])
 
 
 def confirm_live(window):
