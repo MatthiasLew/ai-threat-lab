@@ -140,6 +140,13 @@ authorized provider use, supply your own key through the OS environment
 (`OPENAI_API_KEY` or `GEMINI_API_KEY`) and keep it out of the JSON and repository.
 Budget limits are application-side controls, not provider billing guarantees.
 
+**Wyjaśnij raport…** in desktop Results supports a verified single audit with supported static
+HTML findings. Copy `examples/ai-budget.json` to `~/.ai-threat-lab/report-explanation.json`, set
+`model` to `gpt-4.1-mini-2025-04-14`, and configure the rates and local limits for your account.
+The desktop uses a separate local cost ledger in that directory. Review the request and estimate,
+type or explicitly paste a personal key in the masked field, and explicitly send one request. The key is cleared
+from the field when the dialog closes.
+
 To compare saved findings, select two verified single scans in History.
 
 The desktop acceptance tests exercise the real local services and child processes.

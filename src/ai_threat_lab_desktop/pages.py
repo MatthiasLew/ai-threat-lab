@@ -303,7 +303,7 @@ class AuditPage(QWidget):
         summary.addStretch()
         summary.addWidget(rule())
         summary.addWidget(label(
-            "Raport pokaże również pominięte kontrole i ograniczenia analizy.",
+            "Raport pokaże uwagi o zakresie i ewentualne błędy modułów.",
             "caption", wrap=True,
         ))
         columns.addWidget(scope, 3)
@@ -419,11 +419,13 @@ class ResultsPage(QWidget):
         self.target = label(role="strong", wrap=True)
         self.export = button("Eksportuj raport…", "primary", "download")
         top.addWidget(self.target, 1)
+        self.explain = button("Wyjaśnij raport…")
+        top.addWidget(self.explain)
         top.addWidget(self.export)
         content.addLayout(top)
         metrics = QHBoxLayout()
         self.metrics = []
-        for title in ("Ustalenia", "Priorytety P1 i P2", "Pominięte kontrole"):
+        for title in ("Ustalenia", "Priorytety P1 i P2", "Uwagi o zakresie"):
             card, card_layout = panel(12)
             metric = label(role="metric")
             self.metrics.append(metric)
@@ -501,7 +503,7 @@ class ResultsPage(QWidget):
         elif self.http_body_limits:
             notice(self.status, "Nie zbadano treści odpowiedzi HTTP", "warning")
         else:
-            notice(self.status, "Analiza częściowa", "info")
+            notice(self.status, "Analiza częściowa · ograniczony zakres kontroli", "info")
         self.views.setCurrentIndex(1)
         self.query.clear()
         self.priority.setCurrentIndex(0)
@@ -539,7 +541,7 @@ class ResultsPage(QWidget):
                 title = "Audyt zakończył się z błędami"
                 details = (
                     "Przebieg nie dostarczył ustaleń. Otwórz zakres i ograniczenia, "
-                    "żeby zobaczyć pominięte kontrole."
+                    "żeby zobaczyć błędy modułów i uwagi o zakresie."
                 )
                 if "target_assessment" in self.failed_components:
                     hint = TARGET_FAILURE_HINTS.get(self.target_kind)

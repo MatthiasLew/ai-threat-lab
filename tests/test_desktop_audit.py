@@ -393,3 +393,309 @@ def test_offline_test_eml_preserves_existing_input(desktop, tmp_path, monkeypatc
     else:
         assert not errors
         assert list(tmp_path.glob("*.eml")) == []
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_offline_website_scope_notice_count(desktop, tmp_path, monkeypatch, failed):
+    from PySide6.QtWidgets import QLabel
+
+    from ai_threat_lab_desktop import app as desktop_app
+
+    window, errors = desktop
+    scope_notices = [f"Static scope limit {index}" for index in range(1, 9)]
+    response_notices = [f"Unsupported response feature {index}" for index in range(1, 4)]
+    notices = scope_notices + response_notices
+    result = {
+        "detailed_findings": [],
+        "failed_components": ["target_assessment"] if failed else [],
+        "scope": {"target": "https://fixture.example.invalid/", "target_kind": "website"},
+        "summary": {"triage_counts": {}, "unique_findings": 0},
+        "not_checked": [{"notice": notice} for notice in notices],
+        "notice": "Synthetic audit scope",
+    }
+    dialogs = []
+    monkeypatch.setattr(desktop_app, "get_audit_results", lambda *_args, **_kwargs: result)
+    monkeypatch.setattr(window, "text_dialog", lambda *args: dialogs.append(args))
+
+    window.load_results(tmp_path / "fixture")
+    wait_until_idle(window)
+
+    assert not errors
+    assert any(
+        caption.text() == "Uwagi o zakresie"
+        for caption in window.results.findChildren(QLabel)
+    )
+    assert window.results.metrics[2].text() == "11"
+
+    window.results.limitations.click()
+    [(title, _target, body)] = dialogs
+    assert title == "Zakres i ograniczenia"
+    assert "Uwagi o zakresie" in body
+    assert all(notice in body for notice in notices)
+    assert ("Błędy modułów" in body) == failed
+    if failed:
+        assert "Audyt z błędami" in window.results.status.text()
+        assert "Analiza celu" in body
+    else:
+        assert window.results.status.text() == "Analiza częściowa · ograniczony zakres kontroli"
+
+
+@pytest.mark.parametrize("case", [
+    "decline", "success", "transport_error", "echo_key", "bad_response",
+    "zero_evidence", "changed_report", "unsupported_rule", "oversized_input",
+    "budget_too_small", "budget_exhausted",
+])
+def test_offline_report_explanation(desktop, tmp_path, monkeypatch, case):
+    import json
+    import os
+    import socket
+    import time
+    from pathlib import Path
+
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import (
+        QApplication,
+        QDialogButtonBox,
+        QLineEdit,
+        QPlainTextEdit,
+        QPushButton,
+    )
+
+    from ai_threat_lab.ai_costs import AIConfig, CostLedger, money
+    from ai_threat_lab.assessment import AssessmentFinding, AssessmentResult
+    from ai_threat_lab.gui_api import run_audit
+    from ai_threat_lab.scan_engine import ScanService
+    from ai_threat_lab_desktop import report_explanation
+    from ai_threat_lab_desktop.explanation_dialog import PersonalKeyEdit
+
+    def unexpected_network(*_args, **_kwargs):
+        pytest.fail("live network was attempted")
+
+    monkeypatch.setattr(socket, "socket", unexpected_network)
+    monkeypatch.setattr(socket, "getaddrinfo", unexpected_network)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    settings = tmp_path / ".ai-threat-lab"
+    settings.mkdir()
+    config = {
+        "schema_version": 1,
+        "model": report_explanation.MODEL,
+        "input_usd_per_million": "2",
+        "output_usd_per_million": "8",
+        "daily_budget_usd": "1" if case != "budget_too_small" else "0.000000001",
+        "max_input_bytes": 256 if case == "oversized_input" else 12000,
+        "max_output_tokens": 600,
+    }
+    (settings / "report-explanation.json").write_text(json.dumps(config), encoding="utf-8")
+    ledger_path = settings / "report-explanation.sqlite"
+    if case == "budget_exhausted":
+        CostLedger(ledger_path).reserve(
+            "seed", AIConfig.from_document(config), money("1"), time.time,
+        )
+
+    flag = "PRIVATE_FIXTURE"
+    page = tmp_path / "fixture.html"
+    page.write_text("<p>Local fixture.</p>", encoding="utf-8")
+    rule = "unsupported_fixture_rule" if case == "unsupported_rule" else (
+        "html_external_script_without_integrity"
+    )
+    finding = AssessmentFinding(
+        rule, "candidate", f'HTML line 17: <script src="https://fixture.invalid/{flag}.js">',
+        "Do not send this text or person@example.invalid.",
+    )
+    findings = () if case == "zero_evidence" else (finding,)
+    report_service = ScanService(lambda options: AssessmentResult(
+        options.target, "html_document", "partial", findings, (f"Private notice {flag}",),
+    ))
+    run_dir = tmp_path / "saved-audit"
+    run_audit(page, output_dir=run_dir, service=report_service)
+    if findings:
+        assert flag in (run_dir / "report.json").read_text(encoding="utf-8")
+    window, errors = desktop
+    window.load_results(run_dir)
+    wait_until_idle(window)
+    assert not errors
+    if case == "changed_report":
+        (run_dir / "report.json").write_text("{}", encoding="utf-8")
+
+    keys = "sk-fake-local-test-placeholder"
+    # An existing environment value must neither be sent nor changed by this flow.
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-env-key")
+    requests = []
+    previews = []
+    monkeypatch.setattr(QApplication, "clipboard", unexpected_network)
+    replies = []
+    failure_dialogs = []
+
+    class Response:
+        status = 200
+
+        def __init__(self, body):
+            self.body = body
+
+        def document(self):
+            return self.body
+
+    class FakeHTTPS:
+        def __init__(self, hosts, *, max_requests):
+            assert hosts == {"api.openai.com"} and max_requests == 1
+
+        def request(self, url, *, method, headers, body):
+            requests.append((url, method, headers, body))
+            if case == "transport_error":
+                raise RuntimeError(keys)
+            sent = json.loads(body)
+            [row] = json.loads(sent["input"])["findings"]
+            answer = {
+                "summary": keys if case == "echo_key" else "Sprawdź integralność skryptu.",
+                "observations": [{
+                    "evidence_id": "invalid" if case == "bad_response" else row["evidence_id"],
+                    "explanation": "Sugestia do sprawdzenia.",
+                    "what_to_review": "Źródło zasobu.",
+                    "suggested_remediation": "Zweryfikuj zależność.",
+                }],
+                "uncertainty": "Nie oceniono zachowania w przeglądarce.",
+            }
+            return Response({
+                "status": "completed",
+                "usage": {"input_tokens": 100, "output_tokens": 100},
+                "output": [{
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": json.dumps(answer)}],
+                }],
+            })
+
+    monkeypatch.setattr(report_explanation, "PublicHTTPS", FakeHTTPS)
+    monkeypatch.setattr(window, "text_dialog", lambda *args: replies.append(args))
+    monkeypatch.setattr(window, "message_dialog", lambda *args: failure_dialogs.append(args))
+
+    original_set_text = PersonalKeyEdit.setText
+    cleared = []
+
+    def observe_clearing(field, text):
+        original_set_text(field, text)
+        if not text:
+            cleared.append(True)
+
+    monkeypatch.setattr(PersonalKeyEdit, "setText", observe_clearing)
+
+    pasted = []
+    forwarded = []
+    original_key_press = QLineEdit.keyPressEvent
+
+    def fake_paste(field):
+        pasted.append(True)
+        field.insert(keys)
+
+    def observe_key_press(field, event):
+        if any(event.matches(getattr(QKeySequence.StandardKey, name))
+               for name in ("Copy", "Cut", "Paste")):
+            forwarded.append(event.key())
+            return
+        original_key_press(field, event)
+
+    monkeypatch.setattr(PersonalKeyEdit, "paste", fake_paste)
+    monkeypatch.setattr(QLineEdit, "keyPressEvent", observe_key_press)
+    consent_errors = []
+
+    def respond_to_consent():
+        modal = QApplication.activeModalWidget()
+        if modal is None:
+            return
+        timer.stop()
+        try:
+            key_edit = modal.findChild(QLineEdit)
+            preview = modal.findChild(QPlainTextEdit)
+            buttons = modal.findChild(QDialogButtonBox)
+            previews.append(preview.toPlainText().encode("utf-8"))
+            assert key_edit.echoMode() == QLineEdit.EchoMode.Password
+            assert not pasted and not key_edit.text()
+            if case == "decline":
+                QTest.keyClick(key_edit, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+                assert key_edit.text() == keys
+                key_edit.clear()
+                QTest.keyClick(key_edit, Qt.Key.Key_Insert, Qt.KeyboardModifier.ShiftModifier)
+                assert key_edit.text() == keys
+                key_edit.clear()
+                paste_button = next(
+                    button for button in modal.findChildren(QPushButton)
+                    if button.text() == "Wklej klucz"
+                )
+                paste_button.click()
+                assert key_edit.text() == keys
+                assert pasted == [True, True, True]
+                key_edit.selectAll()
+                QTest.keyClick(key_edit, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+                QTest.keyClick(key_edit, Qt.Key.Key_X, Qt.KeyboardModifier.ControlModifier)
+                assert key_edit.text() == keys and not forwarded
+                assert not key_edit.acceptDrops()
+            else:
+                key_edit.setText(keys)
+            cancel = next(button for button in buttons.buttons() if button.text() == "Anuluj")
+            send = next(button for button in buttons.buttons() if button is not cancel)
+            assert cancel.isDefault()
+            if case == "decline":
+                QTest.keyClick(cancel, Qt.Key.Key_Return)
+            else:
+                send.click()
+        except Exception as exc:
+            consent_errors.append(exc)
+        finally:
+            if modal.isVisible():
+                modal.reject()
+
+    timer = QTimer(window)
+    timer.timeout.connect(respond_to_consent)
+    timer.start(20)
+    window.results.explain.click()
+    try:
+        wait_until_idle(window)
+        QApplication.processEvents()
+    finally:
+        timer.stop()
+    assert not consent_errors
+    assert os.environ["OPENAI_API_KEY"] == "fixture-env-key"
+
+    rejected = {
+        "zero_evidence", "changed_report", "unsupported_rule", "oversized_input",
+        "budget_too_small",
+    }
+    if case in rejected:
+        assert len(errors) == 1
+        assert not previews
+    else:
+        assert not errors
+        assert cleared == [True]
+    assert all(keys not in str(error) for error in errors)
+    assert all(keys not in str(item) for item in failure_dialogs + replies)
+    if case in rejected | {"decline", "budget_exhausted"}:
+        assert not requests
+        assert not replies
+        assert ledger_path.exists() == (case == "budget_exhausted")
+        return
+
+    [(url, method, headers, payload)] = requests
+    assert (url, method) == ("https://api.openai.com/v1/responses", "POST")
+    assert headers["Authorization"] == f"Bearer {keys}"
+    assert previews == [payload]
+    assert flag.encode() not in payload
+    assert b"fixture.invalid" not in payload
+    assert b"person@example.invalid" not in payload
+    assert keys.encode() not in payload
+    assert str(run_dir).encode() not in payload
+    request = json.loads(payload)
+    assert request["store"] is False and request["tools"] == []
+    assert request["max_output_tokens"] == 600
+    [row] = json.loads(request["input"])["findings"]
+    assert row["check"] == "html_external_script_without_integrity"
+    assert row["evidence"] == "priority=P3; count=1"
+    assert ledger_path.exists()
+    assert keys.encode() not in ledger_path.read_bytes()
+    if case == "success":
+        assert len(replies) == 1
+        assert "Sprawdź integralność skryptu." in replies[0][2]
+        assert not failure_dialogs
+    else:
+        assert not replies
+        assert len(failure_dialogs) == 1
