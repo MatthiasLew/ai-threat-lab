@@ -140,7 +140,10 @@ authorized provider use, supply your own key through the OS environment
 (`OPENAI_API_KEY` or `GEMINI_API_KEY`) and keep it out of the JSON and repository.
 Budget limits are application-side controls, not provider billing guarantees.
 
-To compare saved findings, select two verified single scans in History.
+In **Zapisana wiadomość e-mail**, use **Zapisz testową wiadomość .eml** to create a neutral
+local sample with reserved `example.invalid` addresses. Click **Uruchom audyt** to inspect it offline.
+Select two verified single scans in History to compare them. See the
+[Polish demonstration guide](docs/UNIVERSITY_HANDOFF_PL.md) for the walkthrough and limits.
 
 The desktop acceptance tests exercise the real local services and child processes.
 With the `desktop` and `dev` extras installed, set

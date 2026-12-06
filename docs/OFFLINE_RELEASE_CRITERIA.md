@@ -1,6 +1,6 @@
 # Offline CLI release criteria — 0.41.4 source
 
-This is the finite acceptance scope for the existing offline CLI. It supersedes open-ended feature expansion as the current engineering priority. Passing it accepts this scoped delivery; it does not complete the original product or establish real-provider readiness. API credentials/live validation and GUI implementation remain deferred.
+This is the finite acceptance scope for the existing offline CLI. It supersedes open-ended feature expansion as the current engineering priority. Passing it accepts this scoped delivery; it does not complete the original product or establish real-provider readiness. Live provider validation remains separate. The optional desktop app has a dedicated Windows offline CI job.
 
 ## Scope freeze
 
@@ -31,7 +31,8 @@ Require exact-plan/alias/key binding, strict envelope/time validation, independe
 | Cost controls | Dry-run, budget reservations, input/output caps, cache isolation, concurrent deduplication and uncertain-outcome policy pass without live model calls | AI adapter/cost/cache tests and installed CLI workflows |
 | Local training | Three text rehearsal channels preserve scope, exact approval, cancellation, restart/replay and outcome provenance | Campaign, lab, CLI and offline-demo tests |
 | Positive and negative demo | `offline-demo` verifies expected observations and rejection controls before writing completion; every generated bundle verifies | Demo acceptance tests and clean installed-wheel execution |
-| Quality and packaging | Ruff, full coverage suite (minimum 90%), source/wheel build and installed-wheel checks pass at the exact release commit | `python scripts/verify.py` and six CI jobs |
+| Quality and packaging | Ruff, full coverage suite (minimum 90%), source/wheel build and installed-wheel checks pass at the exact release commit | `python scripts/verify.py` and the six platform/Python matrix jobs |
+| Desktop on Windows | Real Qt runs the offline diagnostics and test `.eml` workflow | `desktop-offline-windows` CI and [desktop handoff](UNIVERSITY_HANDOFF_PL.md) |
 | Documentation | README, capability inventory, current scope and remaining engineering agree; no claim that API keys alone complete the product | `DELIVERY_STATUS.md`, `readiness`, analyzer scope documents and this checklist |
 
 Counts and coverage measurements belong to the tested commit. A larger test count alone does not satisfy any correctness gate. A known defect blocks acceptance even if CI is green. A source-visible defect requires a fix, a regression test and rerunning the relevant release gates.
@@ -53,7 +54,7 @@ These are separate engineering tracks, not hidden conditions that can be satisfi
 5. Consented training delivery/media integrations and authenticated observed participant events.
 6. Real-environment acceptance, deployment/retention policy and operational support.
 
-Each track needs its own target environment, bounded requirements and acceptance evidence. GUI remains a later client of the same application services. Live brute-force/login attempts, live phishing dispatch, impersonation calls and media generation are not implemented by this offline release.
+Each track needs its own target environment, bounded requirements and acceptance evidence. The desktop client covers the audit and reporting flows described in the [Windows handoff](UNIVERSITY_HANDOFF_PL.md). Live login attempts, delivery, impersonation and real-provider media generation are outside this offline acceptance scope.
 
 ## Local recovery/control addition (0.30.0)
 
