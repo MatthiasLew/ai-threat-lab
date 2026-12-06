@@ -393,3 +393,48 @@ def test_offline_test_eml_preserves_existing_input(desktop, tmp_path, monkeypatc
     else:
         assert not errors
         assert list(tmp_path.glob("*.eml")) == []
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_offline_website_scope_notice_count(desktop, tmp_path, monkeypatch, failed):
+    from PySide6.QtWidgets import QLabel
+
+    from ai_threat_lab_desktop import app as desktop_app
+
+    window, errors = desktop
+    scope_notices = [f"Static scope limit {index}" for index in range(1, 9)]
+    response_notices = [f"Unsupported response feature {index}" for index in range(1, 4)]
+    notices = scope_notices + response_notices
+    result = {
+        "detailed_findings": [],
+        "failed_components": ["target_assessment"] if failed else [],
+        "scope": {"target": "https://fixture.example.invalid/", "target_kind": "website"},
+        "summary": {"triage_counts": {}, "unique_findings": 0},
+        "not_checked": [{"notice": notice} for notice in notices],
+        "notice": "Synthetic audit scope",
+    }
+    dialogs = []
+    monkeypatch.setattr(desktop_app, "get_audit_results", lambda *_args, **_kwargs: result)
+    monkeypatch.setattr(window, "text_dialog", lambda *args: dialogs.append(args))
+
+    window.load_results(tmp_path / "fixture")
+    wait_until_idle(window)
+
+    assert not errors
+    assert any(
+        caption.text() == "Uwagi o zakresie"
+        for caption in window.results.findChildren(QLabel)
+    )
+    assert window.results.metrics[2].text() == "11"
+
+    window.results.limitations.click()
+    [(title, _target, body)] = dialogs
+    assert title == "Zakres i ograniczenia"
+    assert "Uwagi o zakresie" in body
+    assert all(notice in body for notice in notices)
+    assert ("Błędy modułów" in body) == failed
+    if failed:
+        assert "Audyt z błędami" in window.results.status.text()
+        assert "Analiza celu" in body
+    else:
+        assert window.results.status.text() == "Analiza częściowa · ograniczony zakres kontroli"

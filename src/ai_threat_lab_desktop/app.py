@@ -608,7 +608,7 @@ class MainWindow(QMainWindow):
         if results["failed_components"]:
             failed = [MODULES.get(key, key) for key in results["failed_components"]]
             sections.append("Błędy modułów\n" + "\n".join(failed))
-        sections.append("Pominięte kontrole\n" + "\n".join(
+        sections.append("Uwagi o zakresie\n" + "\n".join(
             f'• {item["notice"]}' for item in results["not_checked"]
         ))
         self.text_dialog("Zakres i ograniczenia", self.results.target.text(), "\n\n".join(sections))
