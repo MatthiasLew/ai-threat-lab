@@ -130,8 +130,17 @@ Advanced audit options include the report language, baseline comparison, nested
 dependency inventory, and explicitly approved OSV queries with optional SQLite caching.
 
 The Tools tab runs fixed offline diagnostics for version, installation, and local setup.
-A successful setup check does not validate provider accounts or readiness. To compare saved findings, select
-two verified single scans in History.
+A successful setup check does not validate provider accounts or readiness.
+
+For local AI configuration diagnostics, copy `examples/ai-budget.json` outside the
+repository, edit the model, rates, and budget limits, and run
+`ai-threat-lab setup-check --ai-config <local-file>`. This check reads no credential
+and contacts no provider. The JSON contains settings only. For any separately
+authorized provider use, supply your own key through the OS environment
+(`OPENAI_API_KEY` or `GEMINI_API_KEY`) and keep it out of the JSON and repository.
+Budget limits are application-side controls, not provider billing guarantees.
+
+To compare saved findings, select two verified single scans in History.
 
 The desktop acceptance tests exercise the real local services and child processes.
 With the `desktop` and `dev` extras installed, set

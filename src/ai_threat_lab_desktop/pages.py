@@ -42,9 +42,22 @@ MODULES = {
 }
 TARGET_FAILURE_HINTS = {
     "github_repository": "Sprawdź adres repozytorium i dostęp do GitHub API.",
-    "website": "Sprawdź adres HTTPS, dostępność strony i konfigurację certyfikatu.",
+    "website": "Brak podstaw do oceny strony. Sprawdź adres HTTPS i dostępność odpowiedzi.",
+    "mail_message": "Sprawdź, czy plik .eml jest poprawnym, zwykłym plikiem do 1 MiB.",
     "mail_domain": "Sprawdź domenę i dostęp do usługi DNS-over-HTTPS.",
     "mailbox_account": "Sprawdź konto i ważność tokena OAuth2 w GMAIL_ACCESS_TOKEN.",
+}
+# Verified reports currently record unavailable HTTP body checks as notices.
+HTTP_BODY_LIMITS = {
+    "Non-200 response body unchecked.": "Odpowiedź miała kod inny niż HTTP 200.",
+    "HTML body exceeded the size limit; body unchecked.": "Treść przekroczyła limit rozmiaru.",
+    "HTML body read incomplete or failed; body unchecked.": "Niepełny lub nieudany odczyt treści.",
+    "Response is not unambiguously declared text/html; body unchecked.":
+        "Odpowiedź nie deklarowała jednoznacznie typu text/html.",
+    "HTML body encoding/charset unsupported; body unchecked.":
+        "Kodowanie treści nie jest obsługiwane.",
+    "HTML body size/encoding unsupported; body unchecked.":
+        "Rozmiar lub kodowanie treści nie jest obsługiwane.",
 }
 TOOLS = {
     "local_inventory": "Kod, konfiguracja i wzorce sekretów",
@@ -159,6 +172,8 @@ class AuditPage(QWidget):
         self.add_field_message("target", content)
         self.target_hint = label(role="caption", wrap=True)
         content.addWidget(self.target_hint)
+        self.save_test_eml = button("Zapisz testową wiadomość .eml")
+        content.addWidget(self.save_test_eml, alignment=Qt.AlignmentFlag.AlignLeft)
         self.dkim = QLineEdit()
         self.dkim.setPlaceholderText("np. google")
         self.dkim_label = field("Selektor DKIM (opcjonalny)", self.dkim)
@@ -331,6 +346,7 @@ class AuditPage(QWidget):
         target_type = TARGET_TYPES[mode]
         self.target.setPlaceholderText(target_type.placeholder)
         self.browse_target.setVisible(bool(target_type.picker))
+        self.save_test_eml.setVisible(mode == "email")
         self.target_hint.setText(target_type.hint)
         self.target_hint.setVisible(bool(target_type.hint))
         mail_domain = mode == "domain"
@@ -381,6 +397,7 @@ class ResultsPage(QWidget):
         self.visible_findings: list[dict] = []
         self.failed_components: list[str] = []
         self.target_kind = ""
+        self.http_body_limits = []
         layout = page_layout(self)
         layout.addLayout(page_heading("Wyniki", "Ustalenia, dowody i zalecenia z audytu."))
         self.views = QStackedWidget()
@@ -464,6 +481,12 @@ class ResultsPage(QWidget):
         self.findings = results["detailed_findings"]
         self.failed_components = results["failed_components"]
         self.target_kind = results["scope"].get("target_kind", "")
+        self.http_body_limits = []
+        if self.target_kind == "website":
+            self.http_body_limits = list(dict.fromkeys(
+                HTTP_BODY_LIMITS[item["notice"]] for item in results["not_checked"]
+                if item["notice"] in HTTP_BODY_LIMITS
+            ))
         self.target.setText(results["scope"].get("target") or run_dir.name)
         summary = results["summary"]
         counts = summary["triage_counts"]
@@ -473,11 +496,12 @@ class ResultsPage(QWidget):
         ), strict=True):
             metric.setText(str(value))
         failed = [MODULES.get(key, key) for key in self.failed_components]
-        notice(
-            self.status,
-            f"Audyt z błędami · {', '.join(failed)}" if failed else "Analiza częściowa",
-            "warning" if failed else "info",
-        )
+        if failed:
+            notice(self.status, f"Audyt z błędami · {', '.join(failed)}", "warning")
+        elif self.http_body_limits:
+            notice(self.status, "Nie zbadano treści odpowiedzi HTTP", "warning")
+        else:
+            notice(self.status, "Analiza częściowa", "info")
         self.views.setCurrentIndex(1)
         self.query.clear()
         self.priority.setCurrentIndex(0)
@@ -521,6 +545,22 @@ class ResultsPage(QWidget):
                     hint = TARGET_FAILURE_HINTS.get(self.target_kind)
                     if hint:
                         details += f"\n\n{hint}"
+            elif self.http_body_limits:
+                title = "Brak ustaleń · treść HTTP niezbadana"
+                details = " ".join(self.http_body_limits)
+                details += "\n\nBrak ustaleń dotyczy tylko wykonanych kontroli."
+            elif self.target_kind == "website":
+                title = "Brak ustaleń w sprawdzonej odpowiedzi HTTPS"
+                details = (
+                    "Wykonane kontrole jednej odpowiedzi nie zwróciły ustaleń. "
+                    "To nie jest ocena całej strony."
+                )
+            elif self.target_kind == "mail_message":
+                title = "Brak ustaleń w lokalnym pliku .eml"
+                details = (
+                    "Wykonane kontrole zapisanej wiadomości nie potwierdzają nadawcy "
+                    "ani dostępu do skrzynki. Zobacz zakres i ograniczenia."
+                )
             else:
                 title = "Brak ustaleń w zbadanym zakresie"
                 details = "Wybierz „Zobacz zakres i ograniczenia”, aby sprawdzić pokrycie audytu."
