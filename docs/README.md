@@ -1,8 +1,11 @@
 # Documentation
 
 Start with [Quick start](QUICK_START.md), then [current capabilities and limits](DELIVERY_STATUS.md).
-The console and report services are implemented; GUI remains another contributor's client.
-Historical milestone documents are regression contracts, not a claim of full product coverage.
+The CLI and optional PySide6 desktop app use the same audit and reporting services.
+See the [Windows demonstration and handoff (Polish)](UNIVERSITY_HANDOFF_PL.md) and the
+[repository review map](REPOSITORY_REVIEW_2026-12-06.md).
+Dated milestone and release audit records describe their original baseline. For present scope,
+see [current capabilities](DELIVERY_STATUS.md) and [offline acceptance](OFFLINE_RELEASE_CRITERIA.md).
 
 | Task | Guide |
 | --- | --- |

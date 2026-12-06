@@ -147,7 +147,10 @@ The desktop uses a separate local cost ledger in that directory. Review the requ
 type or explicitly paste a personal key in the masked field, and explicitly send one request. The key is cleared
 from the field when the dialog closes.
 
-To compare saved findings, select two verified single scans in History.
+In **Zapisana wiadomość e-mail**, use **Zapisz testową wiadomość .eml** to create a neutral
+local sample with reserved `example.invalid` addresses. Click **Uruchom audyt** to inspect it offline.
+Select two verified single scans in History to compare them. See the
+[Polish demonstration guide](docs/UNIVERSITY_HANDOFF_PL.md) for the walkthrough and limits.
 
 The desktop acceptance tests exercise the real local services and child processes.
 With the `desktop` and `dev` extras installed, set

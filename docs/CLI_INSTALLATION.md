@@ -1,6 +1,6 @@
 # Install and run the console application
 
-Use Python 3.12 or later. CI validates Python 3.12–3.14 on Linux and Windows. The application has no runtime package dependencies. Installation/build tooling may need network access; the installed offline workflows do not.
+Use Python 3.12 or later. CI validates Python 3.12–3.14 on Linux and Windows. The CLI has no runtime package dependencies. Install the optional desktop app with the `desktop` extra. See the [Windows desktop handoff](UNIVERSITY_HANDOFF_PL.md). Installation/build tooling may need network access; the installed offline workflows do not.
 
 ## Linux
 

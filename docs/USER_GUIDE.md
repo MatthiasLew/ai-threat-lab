@@ -65,9 +65,9 @@ Existing files are preserved. Missing parent directories, unwritable destination
 
 A score of 20 is not a 20% probability. Score changes are not percentage reductions in real-world risk. Controls are assumed to be correctly implemented and followed. No money-loss forecast or media authenticity detection is performed.
 
-## Future GUI
+## Desktop application
 
-PySide6 screens will use the same service. See [GUI handoff](GUI_HANDOFF.md) for the executable integration example.
+The optional Windows desktop app uses the same local audit and reporting services. It supports audit setup, results, saved history, report export and offline diagnostics. For startup and the test `.eml` walkthrough, see the [Polish offline demonstration](UNIVERSITY_HANDOFF_PL.md).
 
 ## Code security module
 

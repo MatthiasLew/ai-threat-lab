@@ -1,5 +1,7 @@
 # GUI handoff
 
+> Historical design for the original scenario screens. See the [university handoff](UNIVERSITY_HANDOFF_PL.md) for the current desktop audit client and Windows demonstration.
+
 ## Division of work
 
 Mateusz: shared models, scenario catalog, risk engine, CLI, exporters, and core verification. GUI contributor: PySide6 screens, navigation, presentation, and service integration.

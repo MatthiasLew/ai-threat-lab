@@ -1,8 +1,9 @@
 # Delivery status and remaining work — 0.41.4 source
 
 Main includes the offline CLI, reports, history, Agent Mode, nine STDIO MCP
-tools, SARIF import and saved Bandit report import. Production scanner launch
-is blocked. M4 isolation, approval and runtime probes are tracked in the
+tools, SARIF import and saved Bandit report import. The optional PySide6 desktop app covers
+local audit planning, results, history, export and offline diagnostics. See the
+[Windows desktop handoff](UNIVERSITY_HANDOFF_PL.md). Production scanner launch is blocked. M4 isolation, approval and runtime probes are tracked in the
 [M4 integration report](M4_PROGRESS_REPORT.md). Release evidence and remaining
 checks are in the [offline release audit](OFFLINE_RELEASE_AUDIT_0_41_4.md).
 
@@ -67,8 +68,8 @@ optional reference-validated AI advice. Combined reports and verified single/bat
 bundles can now feed the interpretation layer; lossless bounded packets require
 explicit selection before paid calls. See [completion criteria](CONSOLE_COMPLETION.md).
 The model interprets collected evidence, never generates attack code or executes
-tools. GUI is deliberately assigned to a different contributor. Remaining broader
-collector/provider capabilities in the matrix below are not claimed complete.
+tools. The desktop app uses the same local audit and reporting services. The matrix below
+records the remaining collector and provider limits.
 
 The local signed-training-event milestone adds approved plan/alias/key bindings, strict shared-key envelope validation, transactional replay/conflict checks, local cancellation and provenance-separated aggregate reports. It is not a native provider webhook or participant-verification implementation. See [SIGNED_TRAINING_EVENTS.md](SIGNED_TRAINING_EVENTS.md).
 
@@ -95,7 +96,7 @@ This matrix maps the requested console workflow to its actual implementation. AP
 | AI explanation/cost control | Offline-complete within the finite contract: budgeted adapter, evidence validation/minimization, dry-run, cache cleanup, reservations/reconciliation and output claims | Chosen model/prices/account setup and controlled live validation |
 | Reports/history | Offline-complete within the finite local contract: single/batch bundles, JSON/HTML, Python SARIF, triage, bounded verified history catalog, saved-report export and conservative comparisons | Authenticated centralized history, organization policy and retention |
 | Offline acceptance | One-command generated fixture demo, all three local training channels, exports and readiness inventory | Real target/provider evidence remains separate |
-| GUI | Existing service contracts/handoff documentation | GUI implementation, deferred by console-first scope |
+| GUI | Optional PySide6 audit form, results, history, export, offline Tools diagnostics and test `.eml` export | Dedicated provider and training screens, live-provider acceptance |
 
 ## Completed without external APIs in the offline acceptance stage (0.9.0)
 

@@ -1,8 +1,8 @@
 # GUI API Handoff (`ai_threat_lab.gui_api`)
 
-Ten dokument stanowi specyfikację stabilnego kontraktu Python API dla przyszłego zespołu budującego interfejs graficzny (GUI) dla **AI Threat Lab**.
+Ten dokument opisuje kontrakt Python API wykorzystywany przez opcjonalny klient desktopowy **AI Threat Lab**. Aktualne ekrany i uruchomienie opisuje [instrukcja przekazania](UNIVERSITY_HANDOFF_PL.md).
 
-> **Zasada architektoniczna:** Warstwa GUI **nigdy nie parsuje tekstu wyjściowego CLI (`stdout`/`stderr`)**. Wszystkie operacje — od wykrycia dostępnych analizatorów, przez konfigurację i uruchomienie audytu, po pobranie ustrukturyzowanych ustaleń (`DetailedFinding`), eksport raportów i przygotowanie pakietów dowodowych dla AI — odbywają się przez wywołania funkcji Pythona zwracających słowniki/obiekty danych oraz rzucających typowane wyjątki.
+> **Zasada architektoniczna:** Formularz, wyniki, historia i eksport korzystają z ustrukturyzowanych danych usług Pythona i typowanych wyjątków. Zakładka Narzędzia wyświetla wyjście dozwolonych lokalnych poleceń diagnostycznych. Część operacji opisanych w API nie ma osobnego ekranu w aplikacji.
 
 ---
 
