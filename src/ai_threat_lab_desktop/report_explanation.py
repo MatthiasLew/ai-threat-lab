@@ -40,6 +40,12 @@ from ai_threat_lab.report_io import read_regular, report_read_budget
 from ai_threat_lab.scan_bundle import document
 
 from .claude_explanation import CLAUDE_ENDPOINT, CLAUDE_FORMAT, CLAUDE_HOST, ClaudeMessages
+from .explanation_diagnostics import (
+    ExplanationDiagnostics,
+    ExplanationFailure,
+    ObservedLedger,
+    ObservedTransport,
+)
 
 RULES = frozenset({
     "html_external_script_without_integrity",
@@ -129,11 +135,22 @@ class PreparedExplanation:
         return provider_destination(self.provider, self.config.model)
 
     def send(self, key: str) -> str:
+        facts = ExplanationDiagnostics(provider=self.provider, model=self.config.model)
+        try:
+            return self._send(key, facts)
+        except ProviderError as error:
+            if facts.reservation == "recorded" and error.category == "MAX_OUTPUT_TOKENS":
+                facts.category = "response_limit"
+            raise ExplanationFailure(facts) from None
+        except Exception:
+            raise ExplanationFailure(facts) from None
+
+    def _send(self, key: str, facts: ExplanationDiagnostics) -> str:
         if not valid_key(key, self.provider):
+            facts.category = "configuration"
             raise ValidationError("Wpisz klucz API wybranego dostawcy.")
-        require_local_path(self.ledger_path)
         evidence = json.loads(self.prompt)
-        adapter = explanation_adapter(self.provider, key)
+        adapter = explanation_adapter(self.provider, key, diagnostics=facts)
         if (
             key.encode() in self.payload
             or key in self.destination
@@ -142,9 +159,13 @@ class PreparedExplanation:
                 self.config.max_output_tokens,
             ) != self.payload
         ):
+            facts.category = "configuration"
             raise ValidationError("Podgląd żądania stracił ważność.")
+        facts.stage, facts.category = "reservation", "ledger"
+        require_local_path(self.ledger_path)
+        ledger = ObservedLedger(CostLedger(self.ledger_path), facts)
         service, evidence = explanation_service(
-            self.provider, self.config, CostLedger(self.ledger_path), adapter, evidence,
+            self.provider, self.config, ledger, adapter, evidence,
         )
         result = service.explain(evidence)
         if "text" not in result or key in result["text"]:
@@ -196,15 +217,18 @@ def provider_destination(provider: str, model: str) -> str:
     return GEMINI_ENDPOINT_TEMPLATE.format(model=model)
 
 
-def explanation_adapter(provider: str, key: str | None = None):
+def explanation_adapter(
+    provider: str, key: str | None = None, *, diagnostics: ExplanationDiagnostics | None = None,
+):
     validate_provider(provider)
+    host = {"openai": OPENAI_HOST, "anthropic": CLAUDE_HOST, "gemini": GEMINI_HOST}[provider]
+    client = PublicHTTPS({host}, max_requests=1) if key is not None else None
+    if client is not None and diagnostics is not None:
+        client = ObservedTransport(client, diagnostics)
     if provider == "openai":
-        client = PublicHTTPS({OPENAI_HOST}, max_requests=1) if key is not None else None
         return OpenAIResponses(client, text_format=TEXT_FORMAT, api_key=key)
     if provider == "anthropic":
-        client = PublicHTTPS({CLAUDE_HOST}, max_requests=1) if key is not None else None
         return ClaudeMessages(client, key)
-    client = PublicHTTPS({GEMINI_HOST}, max_requests=1) if key is not None else None
     return GeminiGenerateContent(
         client, response_schema=GEMINI_RESPONSE_SCHEMA, api_key=key, thinking_level="MINIMAL",
     )
@@ -322,7 +346,27 @@ def save_explanation_config(
 
 
 def prepare_explanation(run_dir: Path, provider: str | None = None) -> PreparedExplanation:
+    facts = ExplanationDiagnostics(provider=provider, stage="report")
+    try:
+        return _prepare_explanation(run_dir, facts)
+    except ExplanationConfigMissing:
+        if provider is None:
+            raise
+        facts.category = "configuration"
+        raise ExplanationFailure(facts) from None
+    except (ExplanationProviderRequired, ExplanationFailure):
+        raise
+    except ValidationError:
+        facts.category = facts.stage if facts.stage in ("report", "configuration") else "input"
+        raise ExplanationFailure(facts) from None
+    except Exception:
+        raise ExplanationFailure(facts) from None
+
+
+def _prepare_explanation(run_dir: Path, facts: ExplanationDiagnostics) -> PreparedExplanation:
     evidence = minimized_report(run_dir)
+    facts.stage = "configuration"
+    provider = facts.provider
     if provider is None:
         saved = tuple(
             item for item in PROVIDERS if configuration_exists(explanation_config_path(item))
@@ -332,14 +376,18 @@ def prepare_explanation(run_dir: Path, provider: str | None = None) -> PreparedE
         if len(saved) > 1:
             raise ExplanationProviderRequired(saved)
         provider = saved[0]
+    facts.provider = provider
     config, _ = load_explanation_config(provider)
+    facts.model = config.model
     settings = explanation_config_path(provider).parent
+    facts.stage = "preparation"
     adapter = explanation_adapter(provider)
     service, evidence = explanation_service(provider, config, None, adapter, evidence)
     prompt = compact_evidence(evidence, config.max_input_bytes)
     estimate = service.explain(evidence, dry_run=True)["reserved_usd"]
     if money(estimate) > money(config.daily_budget_usd):
-        raise ValidationError("Szacowany koszt przekracza lokalny budżet dzienny.")
+        facts.category = "budget"
+        raise ExplanationFailure(facts)
     payload = adapter.request_body(
         config.model, service.instructions, prompt, config.max_output_tokens,
     )

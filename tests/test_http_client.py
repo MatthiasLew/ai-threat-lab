@@ -289,3 +289,21 @@ def test_explanation_post_does_not_follow_redirect(monkeypatch, host, route, hea
     [connection] = Redirect.instances
     assert connection.closed and connection.requested[0] == ("POST", route)
     assert client.requests == 1
+
+
+def test_explanation_transport_preserves_status_when_body_times_out(monkeypatch):
+    class TimedOutBody(Connection):
+        status = 200
+
+        def read(self, _count):
+            raise TimeoutError("private-transport-detail")
+
+    monkeypatch.setattr(module, "public_address", lambda _: "8.8.8.8")
+    monkeypatch.setattr(module, "_PinnedHTTPS", TimedOutBody)
+    client = PublicHTTPS(["api.openai.com"], max_requests=1)
+    with pytest.raises(module.HTTPTransportError) as error:
+        client.request("https://api.openai.com/v1/responses", method="POST")
+    assert error.value.status == 200
+    assert error.value.attempted and error.value.kind == "timeout"
+    assert "private-transport-detail" not in str(error.value)
+    assert client.requests == 1 and TimedOutBody.instances[-1].closed

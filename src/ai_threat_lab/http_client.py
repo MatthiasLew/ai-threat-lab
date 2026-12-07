@@ -14,6 +14,16 @@ from .models import ValidationError
 from .providers import ProviderError
 
 
+class HTTPTransportError(ProviderError):
+    """Safe transport facts available even if no response body can be returned."""
+
+    def __init__(self, message, *, kind, attempted=True, status=None):
+        super().__init__(message)
+        self.kind = kind
+        self.attempted = attempted
+        self.status = status
+
+
 @dataclass(frozen=True)
 class HttpResponse:
     status: int
@@ -57,8 +67,9 @@ def public_address(host: str) -> str:
             raise ValueError
         return ips[0]
     except (OSError, ValueError):
-        raise ProviderError(
-            "Target DNS is unavailable or resolves outside public address space"
+        raise HTTPTransportError(
+            "Target DNS is unavailable or resolves outside public address space",
+            kind="connection", attempted=False,
         ) from None
 
 
@@ -164,6 +175,7 @@ class PublicHTTPS:
         address = public_address(parsed.hostname)
         self.requests += 1
         connection = _PinnedHTTPS(parsed.hostname, address, self.timeout)
+        status = None
         try:
             connection.request(
                 method,
@@ -172,23 +184,32 @@ class PublicHTTPS:
                 headers={"User-Agent": f"AI-Threat-Lab/{__version__}", **(headers or {})},
             )
             response = connection.getresponse()
+            status = response.status
             items = tuple((key.lower(), value) for key, value in response.getheaders())
             data, body_status = self._read_body(response)
-            return HttpResponse(response.status, dict(items), data, items, body_status)
+            return HttpResponse(status, dict(items), data, items, body_status)
         except ssl.SSLError as exc:
-            raise ProviderError(f"HTTPS TLS error ({type(exc).__name__})") from None
+            raise HTTPTransportError(
+                f"HTTPS TLS error ({type(exc).__name__})", kind="connection", status=status,
+            ) from None
         except (TimeoutError, socket.timeout) as exc:
-            raise ProviderError(f"HTTPS request timed out ({type(exc).__name__})") from None
+            raise HTTPTransportError(
+                f"HTTPS request timed out ({type(exc).__name__})", kind="timeout", status=status,
+            ) from None
         except (
             ConnectionError,
             ConnectionResetError,
             ConnectionRefusedError,
             BrokenPipeError,
         ) as exc:
-            raise ProviderError(f"HTTPS connection error ({type(exc).__name__})") from None
+            raise HTTPTransportError(
+                f"HTTPS connection error ({type(exc).__name__})", kind="connection", status=status,
+            ) from None
         except (OSError, http.client.HTTPException) as exc:
-            raise ProviderError(
-                f"HTTPS request failed ({type(exc).__name__}); no automatic retry was performed"
+            raise HTTPTransportError(
+                f"HTTPS request failed ({type(exc).__name__}); no automatic retry was performed",
+                kind="malformed" if isinstance(exc, http.client.HTTPException) else "connection",
+                status=status,
             ) from None
         finally:
             connection.close()
@@ -205,12 +226,18 @@ class PublicHTTPS:
             return b"", "read_error"
         if len(data) > self.max_bytes:
             if not self.allow_partial_body:
-                raise ProviderError("Provider response exceeded the size limit")
+                raise HTTPTransportError(
+                    "Provider response exceeded the size limit",
+                    kind="malformed", status=response.status,
+                )
             return b"", "size_limit"
         # Bounded HTTPResponse.read(amt) can return short without IncompleteRead.
         if getattr(response, "length", None) not in (None, 0):
             if not self.allow_partial_body:
-                raise ProviderError("Provider response body is incomplete")
+                raise HTTPTransportError(
+                    "Provider response body is incomplete",
+                    kind="malformed", status=response.status,
+                )
             return b"", "read_error"
         return data, "complete"
 

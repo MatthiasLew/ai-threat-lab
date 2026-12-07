@@ -444,7 +444,8 @@ def test_offline_website_scope_notice_count(desktop, tmp_path, monkeypatch, fail
     *(("openai", case) for case in (
         "decline", "success", "transport_error", "echo_key", "bad_response",
         "zero_evidence", "changed_report", "unsupported_rule", "oversized_input",
-        "budget_too_small", "budget_exhausted",
+        "budget_too_small", "budget_exhausted", "auth", "rate", "rejected", "timeout",
+        "connection", "local_write",
     )),
     *(("gemini", case) for case in (
         "decline", "success", "transport_error", "redirect", "bad_receipt", "echo_key",
@@ -478,6 +479,7 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, provider, ca
     from ai_threat_lab.ai_costs import AIConfig, CostLedger, money
     from ai_threat_lab.assessment import AssessmentFinding, AssessmentResult
     from ai_threat_lab.gui_api import run_audit
+    from ai_threat_lab.http_client import HTTPTransportError
     from ai_threat_lab.scan_engine import ScanService
     from ai_threat_lab_desktop import report_explanation
     from ai_threat_lab_desktop.explanation_dialog import PersonalKeyEdit
@@ -578,8 +580,13 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, provider, ca
             requests.append((url, method, headers, body))
             if case == "transport_error":
                 raise RuntimeError(keys)
-            if case == "redirect":
-                return Response({"error": {"message": keys}}, status=302)
+            statuses = {"redirect": 302, "auth": 403, "rate": 429, "rejected": 404}
+            if case in statuses:
+                return Response({"error": {"message": keys}}, status=statuses[case])
+            if case == "timeout":
+                raise TimeoutError(keys)
+            if case == "connection":
+                raise HTTPTransportError(keys, kind="connection", attempted=False)
             sent = json.loads(body)
             if gemini:
                 evidence = sent["contents"][0]["parts"][0]["text"]
@@ -636,7 +643,10 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, provider, ca
 
     monkeypatch.setattr(report_explanation, "PublicHTTPS", FakeHTTPS)
     monkeypatch.setattr(window, "text_dialog", lambda *args: replies.append(args))
-    monkeypatch.setattr(window, "message_dialog", lambda *args: failure_dialogs.append(args))
+    if case == "local_write":
+        def fail_write(*_args, **_kwargs):
+            raise OSError(keys)
+        monkeypatch.setattr(CostLedger, "complete", fail_write)
 
     original_set_text = PersonalKeyEdit.setText
     cleared = []
@@ -669,7 +679,7 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, provider, ca
 
     def respond_to_consent():
         modal = QApplication.activeModalWidget()
-        if modal is None:
+        if modal is None or not modal.windowTitle().startswith("Wyjaśnij raport przez "):
             return
         timer.stop()
         try:
@@ -720,6 +730,41 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, provider, ca
             if modal.isVisible():
                 modal.reject()
 
+
+    def inspect_failure():
+        modal = QApplication.activeModalWidget()
+        if modal is None or modal.windowTitle() != "Nie uzyskano wyjaśnienia":
+            return
+        failure_timer.stop()
+        try:
+            details = modal.findChild(QLabel, "explanationDiagnosticDetails")
+            more = next(
+                b for b in modal.findChildren(QPushButton) if b.text() == "Więcej informacji"
+            )
+            assert details.isHidden()
+            more.click()
+            assert details.isVisible() and more.text() == "Mniej informacji"
+            data = details.text()
+            assert keys not in data and flag not in data and str(run_dir) not in data
+            assert "fixture.invalid" not in data
+            assert "Etap ·" in data and "Rozpoznanie ·" in data and "Co zrobić ·" in data
+            assert "Traceback" not in data
+            more.click()
+            assert details.isHidden()
+            if case in {"zero_evidence", "changed_report", "unsupported_rule", "oversized_input",
+                        "budget_too_small"}:
+                errors.append(data)
+            else:
+                failure_dialogs.append(data)
+        except Exception as exc:
+            consent_errors.append(exc)
+        finally:
+            modal.accept()
+
+    failure_timer = QTimer(window)
+    failure_timer.timeout.connect(inspect_failure)
+    failure_timer.start(20)
+
     timer = QTimer(window)
     timer.timeout.connect(respond_to_consent)
     timer.start(20)
@@ -729,6 +774,7 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, provider, ca
         QApplication.processEvents()
     finally:
         timer.stop()
+        failure_timer.stop()
     assert not consent_errors
     assert os.environ["OPENAI_API_KEY"] == "fixture-env-key"
     assert os.environ["GEMINI_API_KEY"] == "gemini-fixture-env"
@@ -740,7 +786,9 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, provider, ca
         "budget_too_small",
     }
     if case in rejected:
-        assert len(errors) == 1
+        [message] = errors
+        assert "Nie wysłano żądania" in message and "Ta próba nie utworzyła" in message
+        assert "HTTP ·" not in message
         assert not previews
     else:
         assert not errors
@@ -751,6 +799,10 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, provider, ca
         assert not requests
         assert not replies
         assert ledger_path.exists() == (case == "budget_exhausted")
+        if case == "budget_exhausted":
+            [message] = failure_dialogs
+            assert "Lokalny budżet" in message and "Nie wysłano żądania" in message
+            assert "HTTP ·" not in message and "Ta próba nie utworzyła" in message
         return
 
     [(url, method, headers, payload)] = requests
@@ -808,7 +860,36 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, provider, ca
         assert not failure_dialogs
     else:
         assert not replies
-        assert len(failure_dialogs) == 1
+        [message] = failure_dialogs
+        assert f"Model · {model}" in message
+        confirmed = {
+            "auth": (403, "uwierzytelnieniem"), "rate": (429, "ograniczenie użycia"),
+            "rejected": (404, "odrzucił żądanie"), "redirect": (302, "przekierowanie"),
+        }
+        if case in confirmed:
+            code, diagnosis = confirmed[case]
+            assert f"HTTP · {code}" in message and diagnosis in message
+            assert "Otrzymano odpowiedź HTTP" in message
+            assert "pozostała nierozliczona" in message
+        elif case in {"timeout", "transport_error", "connection"}:
+            expected = {
+                "timeout": "Przekroczono czas",
+                "transport_error": "przyczyna błędu pozostaje nieustalona",
+                "connection": "problem z połączeniem",
+            }
+            assert expected[case].lower() in message.lower() and "HTTP ·" not in message
+            outcome = "Nie wysłano żądania" if case == "connection" else "Wynik u dostawcy"
+            assert outcome in message and "pozostała nierozliczona" in message
+        else:
+            assert "HTTP · 200" in message
+            if case == "local_write":
+                assert "Zapis wykorzystania" in message and "Rejestr ·" not in message
+            elif case == "overrun":
+                assert "zaplanowany limit tokenów" in message
+            elif case == "bad_receipt":
+                assert "pozostała nierozliczona" in message
+            else:
+                assert "Nie udało się zweryfikować" in message
 
 
 @pytest.mark.parametrize("case", ["save", "cancel", "existing", "race", "ineligible"])
@@ -854,6 +935,7 @@ def test_report_explanation_first_run(desktop, tmp_path, monkeypatch, case):
     run = tmp_path / "run"
     run_audit(html, output_dir=run)
     window, errors = desktop
+    monkeypatch.setattr(window, "show_explanation_error", errors.append)
     window.load_results(run)
     wait_until_idle(window)
     assert not errors

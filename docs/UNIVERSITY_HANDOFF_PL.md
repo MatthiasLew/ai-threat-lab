@@ -57,6 +57,10 @@ a Claude raportuje łączną liczbę tokenów wyjścia. Po błędzie z niepotwie
 pozostaje lokalna rezerwacja. Szacunki zależą od podanych stawek, a rzeczywiste
 rozliczenie i dostępność modeli zależą od dostawcy i konta.
 
+Gdy wyjaśnienie się nie powiedzie, **Więcej informacji** pokazuje etap, stan próby i
+potwierdzony kod HTTP, jeśli jest dostępny. Panel podaje stan lokalnej rezerwacji,
+gdy udało się go potwierdzić. Aplikacja nie ponawia żądania automatycznie.
+
 ## Granice
 
 - Brak ustaleń dotyczy wykonanych kontroli. Lokalna analiza nie potwierdza nadawcy, autentyczności wiadomości ani bezpieczeństwa załączników.

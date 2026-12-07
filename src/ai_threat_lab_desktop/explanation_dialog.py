@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ai_threat_lab.models import ValidationError
 
+from .explanation_diagnostics import ExplanationDiagnostics
 from .report_explanation import (
     MODELS,
     PROVIDERS,
@@ -251,3 +252,142 @@ def confirm_explanation(parent, prepared: PreparedExplanation) -> str | None:
         return None
     finally:
         key.setText("")
+
+
+def show_explanation_failure(parent, facts: ExplanationDiagnostics) -> None:
+    summaries = {
+        "report": (
+            "Nie można przygotować danych z raportu.",
+            "Otwórz zweryfikowany raport z obsługiwanym ustaleniem HTML.",
+        ),
+        "configuration": (
+            "Lokalna konfiguracja lub podgląd wymaga sprawdzenia.",
+            "Sprawdź ustawienia dostawcy, model i limity w aplikacji.",
+        ),
+        "input": (
+            "Nie udało się przygotować treści w ramach ustawień.",
+            "Sprawdź limit wejścia w ustawieniach wyjaśnień.",
+        ),
+        "budget": (
+            "Lokalny budżet lub limit żądań wstrzymał próbę.",
+            "Sprawdź budżet i wykorzystanie dziennego limitu aplikacji.",
+        ),
+        "auth": (
+            "Dostawca zgłosił problem z uwierzytelnieniem lub dostępem.",
+            "Sprawdź uprawnienia klucza do wybranego modelu.",
+        ),
+        "rate": (
+            "Dostawca zgłosił ograniczenie użycia.",
+            "Sprawdź limity i stan rozliczeń w panelu dostawcy.",
+        ),
+        "rejection": (
+            "Dostawca odrzucił żądanie lub wybrany model.",
+            "Sprawdź dostępność wybranego modelu w swoim projekcie.",
+        ),
+        "timeout": (
+            "Przekroczono czas oczekiwania.",
+            "Sprawdź stan żądania w panelu dostawcy przed kolejną próbą.",
+        ),
+        "connection": (
+            "Wystąpił problem z połączeniem.",
+            "Sprawdź połączenie, w tym działanie DNS i HTTPS.",
+        ),
+        "malformed": (
+            "Nie udało się zweryfikować odpowiedzi lub danych o użyciu.",
+            "Sprawdź stan wybranego modelu i rozliczenia w panelu dostawcy.",
+        ),
+        "response_limit": (
+            "Dane o użyciu przekraczają zaplanowany limit tokenów.",
+            "Porównaj wykorzystanie zapisane w aplikacji z panelem dostawcy.",
+        ),
+        "ledger": (
+            "Nie udało się odczytać lub zarezerwować kosztu lokalnie.",
+            "Sprawdź, czy aplikacja ma dostęp do lokalnego rejestru kosztów.",
+        ),
+        "ledger_write": (
+            "Zapis wykorzystania w lokalnym rejestrze jest niepotwierdzony.",
+            "Porównaj rejestr kosztów z panelem dostawcy przed kolejną próbą.",
+        ),
+        "pending": (
+            "Poprzednia próba ma nierozliczoną rezerwację.",
+            "Porównaj lokalną rezerwację z panelem dostawcy.",
+        ),
+        "redirect": (
+            "Dostawca zwrócił przekierowanie.",
+            "Sprawdź status usługi u dostawcy.",
+        ),
+        "server": (
+            "Dostawca zwrócił błąd serwera.",
+            "Sprawdź status usługi u dostawcy.",
+        ),
+        "unknown": (
+            "Przyczyna błędu pozostaje nieustalona.",
+            "Sprawdź stan aplikacji i panel dostawcy przed kolejną próbą.",
+        ),
+    }
+    stages = {
+        "report": "Weryfikacja raportu",
+        "configuration": "Odczyt ustawień",
+        "preparation": "Przygotowanie podglądu lub treści",
+        "reservation": "Lokalny rejestr i rezerwacja",
+        "transport": "Połączenie z dostawcą",
+        "response": "Odbiór lub weryfikacja odpowiedzi",
+        "receipt": "Zapis wykorzystania w lokalnym rejestrze",
+    }
+    requests = {
+        "none": "Nie wysłano żądania do dostawcy.",
+        "attempted": "Podjęto próbę połączenia. Wynik u dostawcy jest nieznany.",
+        "received": "Otrzymano odpowiedź HTTP.",
+        "unknown": "Stan żądania jest nieznany.",
+    }
+    reservations = {
+        "none": "Ta próba nie utworzyła rezerwacji.",
+        "held": "Rezerwacja tej próby pozostała nierozliczona.",
+        "previous": "Nierozliczona rezerwacja dotyczy poprzedniej próby.",
+        "recorded": "Zapisano wykorzystanie zamiast rezerwacji.",
+    }
+    summary, action = summaries.get(facts.category, summaries["unknown"])
+    lines = [
+        f"Etap · {stages.get(facts.stage, 'Nieustalony')}",
+        f"Rozpoznanie · {summary}",
+        f"Żądanie · {requests.get(facts.request, requests['unknown'])}",
+    ]
+    if facts.provider in PROVIDERS:
+        lines.append(f"Dostawca · {PROVIDERS[facts.provider]}")
+        if facts.model in MODELS[facts.provider]:
+            lines.append(f"Model · {facts.model}")
+    if type(facts.status) is int and 100 <= facts.status <= 599:
+        lines.append(f"HTTP · {facts.status}")
+    if facts.reservation in reservations:
+        lines.append(f"Rejestr · {reservations[facts.reservation]}")
+    lines.append(f"Co zrobić · {action}")
+
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Nie uzyskano wyjaśnienia")
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(label(summary, wrap=True))
+    details = label("\n".join(lines), wrap=True)
+    details.setTextFormat(Qt.TextFormat.PlainText)
+    details.setObjectName("explanationDiagnosticDetails")
+    details.hide()
+    layout.addWidget(details)
+    actions = QHBoxLayout()
+    more = button("Więcej informacji")
+    more.setCheckable(True)
+    more.setAutoDefault(False)
+
+    def toggle(expanded):
+        details.setVisible(expanded)
+        more.setText("Mniej informacji" if expanded else "Więcej informacji")
+        dialog.adjustSize()
+
+    more.toggled.connect(toggle)
+    actions.addWidget(more)
+    actions.addStretch()
+    close = button("Zamknij")
+    close.setDefault(True)
+    close.clicked.connect(dialog.accept)
+    actions.addWidget(close)
+    layout.addLayout(actions)
+    dialog.setMinimumWidth(470)
+    dialog.exec()

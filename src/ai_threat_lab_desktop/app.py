@@ -38,10 +38,12 @@ from ai_threat_lab.interactive_menu import validate_output_directory
 from ai_threat_lab.path_utils import clean_user_path, get_unique_audit_directory
 from ai_threat_lab.scan_bundle import compare_bundles, read_bundle
 
+from .explanation_diagnostics import ExplanationDiagnostics, ExplanationFailure
 from .explanation_dialog import (
     choose_explanation_provider,
     configure_explanation,
     confirm_explanation,
+    show_explanation_failure,
 )
 from .pages import LANGUAGE, MODULES, AuditPage, HistoryPage, ResultsPage, scroll_area
 from .report_explanation import (
@@ -651,7 +653,9 @@ class MainWindow(QMainWindow):
             "Przygotowywanie podglądu wyjaśnienia…",
             lambda _: prepare_explanation(run_dir, provider),
             self.request_explanation,
-            self.show_error if provider else lambda error: self.choose_explanation(run_dir, error),
+            self.show_explanation_error if provider else (
+                lambda error: self.choose_explanation(run_dir, error)
+            ),
         )
 
     def choose_explanation(self, run_dir: Path, error: Exception) -> None:
@@ -660,7 +664,7 @@ class MainWindow(QMainWindow):
         elif isinstance(error, ExplanationProviderRequired):
             provider = choose_explanation_provider(self, error.providers)
         else:
-            self.show_error(error)
+            self.show_explanation_error(error)
             return
         if provider:
             self.prepare_report_explanation(run_dir, provider)
@@ -676,12 +680,11 @@ class MainWindow(QMainWindow):
             )
 
     def show_explanation_error(self, error: Exception) -> None:
-        self.message_dialog(
-            "Nie uzyskano wyjaśnienia",
-            "Sprawdź klucz, konfigurację i rejestr kosztów. Po próbie wysłania "
-            "rejestr może nadal zawierać rezerwację. Żądanie nie zostanie ponowione.",
-            "error",
-        )
+        if isinstance(error, ExplanationFailure):
+            facts = error.diagnostics
+        else:
+            facts = ExplanationDiagnostics(stage="", request="unknown", reservation=None)
+        show_explanation_failure(self, facts)
 
     def export_report(self) -> None:
         run_dir = self.results.run_dir
