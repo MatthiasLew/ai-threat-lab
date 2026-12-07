@@ -147,6 +147,14 @@ def clock_value(value):
     return value
 
 
+class CostBudgetExceeded(ProviderError):
+    """The local daily cost or call limit prevents a new reservation."""
+
+
+class CostReservationPending(ProviderError):
+    """A previous matching attempt still has an unresolved reservation."""
+
+
 class CostLedger:
     """One private local budget; revision-0 legacy data stays intact."""
 
@@ -254,7 +262,7 @@ class CostLedger:
             if db.execute(
                 "SELECT 1 FROM calls WHERE cache_key=? AND state='pending' LIMIT 1", (key,)
             ).fetchone():
-                raise ProviderError(
+                raise CostReservationPending(
                     "Identical request is pending/unconfirmed; reconcile usage before retrying"
                 )
             latest = db.execute(
@@ -278,7 +286,7 @@ class CostLedger:
                 "SELECT COALESCE(SUM(charge),0),COUNT(*) FROM calls WHERE day=?", (day,)
             ).fetchone()
             if used + amount > money(config.daily_budget_usd) or count >= config.max_calls_per_day:
-                raise ProviderError("Daily API budget or request limit would be exceeded")
+                raise CostBudgetExceeded("Daily API budget or request limit would be exceeded")
             identifier = uuid.uuid4().hex
             db.execute(
                 "INSERT INTO calls(id,cache_key,day,created,state,charge) VALUES(?,?,?,?,?,?)",

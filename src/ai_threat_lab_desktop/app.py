@@ -1,11 +1,12 @@
 """Connect the desktop views to the existing audit and CLI services."""
 
+import re
 import sys
 from collections.abc import Callable
 from email.message import EmailMessage
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QStandardPaths, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -38,9 +39,20 @@ from ai_threat_lab.interactive_menu import validate_output_directory
 from ai_threat_lab.path_utils import clean_user_path, get_unique_audit_directory
 from ai_threat_lab.scan_bundle import compare_bundles, read_bundle
 
-from .explanation_dialog import confirm_explanation
+from .explanation_diagnostics import ExplanationDiagnostics, ExplanationFailure
+from .explanation_dialog import (
+    choose_explanation_provider,
+    configure_explanation,
+    confirm_explanation,
+    show_explanation_failure,
+)
 from .pages import LANGUAGE, MODULES, AuditPage, HistoryPage, ResultsPage, scroll_area
-from .report_explanation import PreparedExplanation, prepare_explanation
+from .report_explanation import (
+    ExplanationConfigMissing,
+    ExplanationProviderRequired,
+    PreparedExplanation,
+    prepare_explanation,
+)
 from .targets import (
     TARGET_TYPES,
     AuditFieldError,
@@ -203,6 +215,7 @@ class MainWindow(QMainWindow):
         audit.osv_cache.textChanged.connect(lambda: audit.clear_field_error("osv_cache"))
         audit.browse_target.clicked.connect(self.choose_target)
         audit.save_test_eml.clicked.connect(self.save_test_eml)
+        audit.explanation_example.clicked.connect(self.show_explanation_example)
         audit.browse_output.clicked.connect(self.choose_report_dir)
         audit.browse_baseline.clicked.connect(self.choose_baseline)
         audit.browse_osv_cache.clicked.connect(self.choose_osv_cache)
@@ -211,6 +224,9 @@ class MainWindow(QMainWindow):
         audit.cancel.clicked.connect(self.cancel_audit)
         self.results.export.clicked.connect(self.export_report)
         self.results.explain.clicked.connect(self.explain_report)
+        self.results.explanation_settings.clicked.connect(
+            lambda: configure_explanation(self, editing=True)
+        )
         self.results.limitations.clicked.connect(self.show_limitations)
         self.history.choose.clicked.connect(self.choose_history_dir)
         self.history.refresh.clicked.connect(self.load_history)
@@ -328,11 +344,13 @@ class MainWindow(QMainWindow):
         for widget in (
             *self.navigation.buttons(), self.audit.preview, self.audit.start,
             self.audit.browse_target, self.audit.save_test_eml, self.audit.browse_output,
+            self.audit.explanation_example,
             self.audit.target, self.audit.output, self.audit.profile, self.audit.limit,
             self.audit.mode, self.audit.dkim, self.audit.report_language,
             self.audit.recursive, self.audit.osv, self.audit.osv_pages, self.audit.osv_cache,
             self.audit.baseline, self.audit.browse_baseline, self.audit.browse_osv_cache,
             self.results.export, self.results.explain, self.results.limitations,
+            self.results.explanation_settings,
             self.history.choose, self.history.refresh, self.history.table,
         ):
             widget.setEnabled(not busy)
@@ -616,15 +634,41 @@ class MainWindow(QMainWindow):
         ))
         self.text_dialog("Zakres i ograniczenia", self.results.target.text(), "\n\n".join(sections))
 
+    def show_explanation_example(self) -> None:
+        self.text_dialog(
+            "Symulacja lokalna",
+            "Przykład wyjaśnienia na fikcyjnych danych",
+            "Ustalenie przykładowe: strona ładuje zewnętrzny skrypt bez deklarowanej "
+            "kontroli integralności.\n\n"
+            "Do sprawdzenia: potwierdź źródło skryptu i sposób weryfikacji jego integralności.\n\n"
+            "To gotowy przykład wyświetlany offline. Nie powstaje raport ani żądanie do dostawcy.",
+        )
+
     def explain_report(self) -> None:
         run_dir = self.results.run_dir
         if run_dir is not None:
-            self.begin(
-                "Przygotowywanie podglądu wyjaśnienia…",
-                lambda _: prepare_explanation(run_dir),
-                self.request_explanation,
-                self.show_error,
-            )
+            self.prepare_report_explanation(run_dir)
+
+    def prepare_report_explanation(self, run_dir: Path, provider: str | None = None) -> None:
+        self.begin(
+            "Przygotowywanie podglądu wyjaśnienia…",
+            lambda _: prepare_explanation(run_dir, provider),
+            self.request_explanation,
+            self.show_explanation_error if provider else (
+                lambda error: self.choose_explanation(run_dir, error)
+            ),
+        )
+
+    def choose_explanation(self, run_dir: Path, error: Exception) -> None:
+        if isinstance(error, ExplanationConfigMissing):
+            provider = configure_explanation(self)
+        elif isinstance(error, ExplanationProviderRequired):
+            provider = choose_explanation_provider(self, error.providers)
+        else:
+            self.show_explanation_error(error)
+            return
+        if provider:
+            self.prepare_report_explanation(run_dir, provider)
 
     def request_explanation(self, prepared: PreparedExplanation) -> None:
         key = confirm_explanation(self, prepared)
@@ -637,21 +681,29 @@ class MainWindow(QMainWindow):
             )
 
     def show_explanation_error(self, error: Exception) -> None:
-        self.message_dialog(
-            "Nie uzyskano wyjaśnienia",
-            "Sprawdź klucz, konfigurację i rejestr kosztów. Po próbie wysłania "
-            "rejestr może nadal zawierać rezerwację. Żądanie nie zostanie ponowione.",
-            "error",
-        )
+        if isinstance(error, ExplanationFailure):
+            facts = error.diagnostics
+        else:
+            facts = ExplanationDiagnostics(stage="", request="unknown", reservation=None)
+        show_explanation_failure(self, facts)
 
     def export_report(self) -> None:
         run_dir = self.results.run_dir
         if run_dir is None:
             return
-        suggestion = run_dir.with_name(f"{run_dir.name}.pdf")
+        documents = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DocumentsLocation,
+        )
+        folder = Path(documents)
+        if not folder.is_absolute() or folder == folder.parent or not folder.is_dir():
+            folder = Path.home()
+        safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", run_dir.name)[:150].strip(" .")
+        suggestion = folder / f"Raport_{safe_name or 'audyt'}.pdf"
         selected, selected_filter = QFileDialog.getSaveFileName(
             self, "Eksportuj raport", str(suggestion), ";;".join(FORMATS),
-            options=QFileDialog.Option.DontUseNativeDialog,
+            options=(
+                QFileDialog.Option.DontUseNativeDialog | QFileDialog.Option.DontConfirmOverwrite
+            ),
         )
         if not selected:
             return
@@ -664,12 +716,29 @@ class MainWindow(QMainWindow):
         self.begin(
             "Eksportowanie raportu…",
             lambda _: export_audit_report(
-                run_dir, output, format=fmt,
+                run_dir, output, format=fmt, overwrite_exports=False,
                 language=self.loaded_results["language"] if self.loaded_results else LANGUAGE,
             ),
             lambda _: self.message_dialog("Raport zapisany", str(output)),
-            self.show_error,
+            self.show_export_error,
         )
+
+    def show_export_error(self, error: Exception) -> None:
+        if isinstance(error, PermissionError):
+            self.message_dialog(
+                "Brak uprawnień do zapisu",
+                "Kliknij ponownie „Eksportuj raport…” i wybierz folder, w którym możesz "
+                "zapisywać pliki, na przykład Dokumenty. Wynik audytu pozostaje otwarty.",
+                "error",
+            )
+        elif isinstance(error, FileExistsError):
+            self.message_dialog(
+                "Plik już istnieje",
+                "Kliknij ponownie „Eksportuj raport…” i wybierz nową nazwę pliku.",
+                "error",
+            )
+        else:
+            self.show_error(error)
 
     def message_dialog(self, title: str, text: str, role: str = "info") -> None:
         dialog = QDialog(self)

@@ -254,3 +254,56 @@ def test_call_post_other_routes_fail_before_dns(monkeypatch, host, path):
     monkeypatch.setattr(module, "public_address", forbidden)
     with pytest.raises(ValidationError):
         PublicHTTPS([host]).request("https://" + host + path, method="POST")
+
+
+@pytest.mark.parametrize(("host", "route", "header"), [
+    ("api.openai.com", "/v1/responses", "Authorization"),
+    (
+        "generativelanguage.googleapis.com",
+        "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "x-goog-api-key",
+    ),
+    ("api.anthropic.com", "/v1/messages", "x-api-key"),
+])
+def test_explanation_post_does_not_follow_redirect(monkeypatch, host, route, header):
+    class Redirect(Connection):
+        instances = []
+        status = 307
+
+        def getheaders(self):
+            return [("Location", "https://not-approved.invalid/forward")]
+
+    resolved = []
+
+    def pin(name):
+        resolved.append(name)
+        return "8.8.8.8"
+
+    monkeypatch.setattr(module, "public_address", pin)
+    monkeypatch.setattr(module, "_PinnedHTTPS", Redirect)
+    client = PublicHTTPS([host], max_requests=1)
+    response = client.request(
+        f"https://{host}{route}", method="POST", body=b"{}", headers={header: "fixture-only"},
+    )
+    assert response.status == 307 and resolved == [host]
+    [connection] = Redirect.instances
+    assert connection.closed and connection.requested[0] == ("POST", route)
+    assert client.requests == 1
+
+
+def test_explanation_transport_preserves_status_when_body_times_out(monkeypatch):
+    class TimedOutBody(Connection):
+        status = 200
+
+        def read(self, _count):
+            raise TimeoutError("private-transport-detail")
+
+    monkeypatch.setattr(module, "public_address", lambda _: "8.8.8.8")
+    monkeypatch.setattr(module, "_PinnedHTTPS", TimedOutBody)
+    client = PublicHTTPS(["api.openai.com"], max_requests=1)
+    with pytest.raises(module.HTTPTransportError) as error:
+        client.request("https://api.openai.com/v1/responses", method="POST")
+    assert error.value.status == 200
+    assert error.value.attempted and error.value.kind == "timeout"
+    assert "private-transport-detail" not in str(error.value)
+    assert client.requests == 1 and TimedOutBody.instances[-1].closed
