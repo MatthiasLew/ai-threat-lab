@@ -1243,3 +1243,61 @@ def test_report_explanation_rejects_unreviewed_destination(provider, model):
 
     with pytest.raises(ValidationError):
         provider_destination(provider, model)
+
+
+def test_desktop_export_suggests_documents_and_recovers_after_denied_write(
+    desktop, tmp_path, monkeypatch,
+):
+    from PySide6.QtCore import QStandardPaths
+    from PySide6.QtWidgets import QFileDialog
+
+    from ai_threat_lab.gui_api import run_audit
+    from ai_threat_lab_desktop import app as desktop_app
+
+    window, errors = desktop
+    report = tmp_path / "Raport testowy"
+    source = tmp_path / "synthetic.html"
+    source.write_text("<p>Przykład lokalny</p>", encoding="utf-8")
+    run_audit(source, output_dir=report)
+    window.load_results(report)
+    wait_until_idle(window)
+
+    docs = tmp_path / "Documents"
+    docs.mkdir()
+    monkeypatch.setattr(QStandardPaths, "writableLocation", lambda _: str(docs))
+    denied = tmp_path / "denied.pdf"
+    exports = report / "exports"
+    exports.mkdir(exist_ok=True)
+    existing = exports / "existing.pdf"
+    existing.write_bytes(b"previous file")
+    output = tmp_path / "success.pdf"
+    chosen = iter((denied, existing, output))
+    starts = []
+
+    def choose(_parent, _title, suggestion, *_args, **_kwargs):
+        starts.append(suggestion)
+        return str(next(chosen)), "PDF (*.pdf)"
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    dialogs = []
+    monkeypatch.setattr(window, "message_dialog", lambda *args: dialogs.append(args))
+    original_export = desktop_app.export_audit_report
+
+    def export(run_dir, destination, **kwargs):
+        assert kwargs["overwrite_exports"] is False
+        if destination == denied:
+            raise PermissionError("PRIVATE_PATH_FIXTURE")
+        return original_export(run_dir, destination, **kwargs)
+
+    monkeypatch.setattr(desktop_app, "export_audit_report", export)
+    for _ in range(3):
+        window.results.export.click()
+        wait_until_idle(window)
+        assert window.results.run_dir == report
+    assert starts == [str(docs / "Raport_Raport testowy.pdf")] * 3
+    assert [dialog[0] for dialog in dialogs] == [
+        "Brak uprawnień do zapisu", "Plik już istnieje", "Raport zapisany",
+    ]
+    assert "Dokumenty" in dialogs[0][1] and "PRIVATE_PATH_FIXTURE" not in dialogs[0][1]
+    assert not denied.exists() and existing.read_bytes() == b"previous file"
+    assert output.read_bytes().startswith(b"%PDF") and not errors

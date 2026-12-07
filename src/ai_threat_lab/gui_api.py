@@ -369,6 +369,7 @@ def export_audit_report(
     language: str = "en",
     ai_review: dict | None = None,
     ai_review_path: Path | str | None = None,
+    overwrite_exports: bool = True,
 ) -> str:
     """Export a verified saved scan or batch report as JSON, SARIF, localized HTML, or PDF."""
     validate_report_language(language)
@@ -408,7 +409,7 @@ def export_audit_report(
         if len(raw) > MAX_EXPORT_BYTES:
             raise ValidationError("Saved report export exceeds its 8 MiB byte limit")
         if target_out is not None:
-            write_new_report(target_out, raw, overwrite=is_in_exports)
+            write_new_report(target_out, raw, overwrite=overwrite_exports and is_in_exports)
         return str(target_out) if target_out is not None else f"<PDF binary data: {len(raw)} bytes>"
     if format == "sarif":
         saved = load_saved_run(root)
@@ -419,7 +420,7 @@ def export_audit_report(
             is_in_exports = root.exists() and target_out.resolve().is_relative_to(
                 (root / "exports").resolve()
             )
-            write_new_report(target_out, raw, overwrite=is_in_exports)
+            write_new_report(target_out, raw, overwrite=overwrite_exports and is_in_exports)
         return raw.decode("utf-8")
     if format == "html" and language != "en":
         saved = load_saved_run(root)
@@ -430,7 +431,7 @@ def export_audit_report(
             is_in_exports = root.exists() and target_out.resolve().is_relative_to(
                 (root / "exports").resolve()
             )
-            write_new_report(target_out, raw, overwrite=is_in_exports)
+            write_new_report(target_out, raw, overwrite=overwrite_exports and is_in_exports)
         return raw.decode("utf-8")
     return export_saved_report(root, format=format, output=target_out)
 

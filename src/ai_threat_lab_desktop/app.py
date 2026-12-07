@@ -1,11 +1,12 @@
 """Connect the desktop views to the existing audit and CLI services."""
 
+import re
 import sys
 from collections.abc import Callable
 from email.message import EmailMessage
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QStandardPaths, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -690,10 +691,19 @@ class MainWindow(QMainWindow):
         run_dir = self.results.run_dir
         if run_dir is None:
             return
-        suggestion = run_dir.with_name(f"{run_dir.name}.pdf")
+        documents = QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DocumentsLocation,
+        )
+        folder = Path(documents)
+        if not folder.is_absolute() or folder == folder.parent or not folder.is_dir():
+            folder = Path.home()
+        safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", run_dir.name)[:150].strip(" .")
+        suggestion = folder / f"Raport_{safe_name or 'audyt'}.pdf"
         selected, selected_filter = QFileDialog.getSaveFileName(
             self, "Eksportuj raport", str(suggestion), ";;".join(FORMATS),
-            options=QFileDialog.Option.DontUseNativeDialog,
+            options=(
+                QFileDialog.Option.DontUseNativeDialog | QFileDialog.Option.DontConfirmOverwrite
+            ),
         )
         if not selected:
             return
@@ -706,12 +716,29 @@ class MainWindow(QMainWindow):
         self.begin(
             "Eksportowanie raportu…",
             lambda _: export_audit_report(
-                run_dir, output, format=fmt,
+                run_dir, output, format=fmt, overwrite_exports=False,
                 language=self.loaded_results["language"] if self.loaded_results else LANGUAGE,
             ),
             lambda _: self.message_dialog("Raport zapisany", str(output)),
-            self.show_error,
+            self.show_export_error,
         )
+
+    def show_export_error(self, error: Exception) -> None:
+        if isinstance(error, PermissionError):
+            self.message_dialog(
+                "Brak uprawnień do zapisu",
+                "Kliknij ponownie „Eksportuj raport…” i wybierz folder, w którym możesz "
+                "zapisywać pliki, na przykład Dokumenty. Wynik audytu pozostaje otwarty.",
+                "error",
+            )
+        elif isinstance(error, FileExistsError):
+            self.message_dialog(
+                "Plik już istnieje",
+                "Kliknij ponownie „Eksportuj raport…” i wybierz nową nazwę pliku.",
+                "error",
+            )
+        else:
+            self.show_error(error)
 
     def message_dialog(self, title: str, text: str, role: str = "info") -> None:
         dialog = QDialog(self)
