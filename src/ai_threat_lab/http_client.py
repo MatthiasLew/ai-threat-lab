@@ -122,7 +122,11 @@ class PublicHTTPS:
             raise ValidationError("HTTPS request is outside exact approved host scope")
         if self.allow_partial_body and method != "GET":
             raise ValidationError("Partial response collection is restricted to GET")
-        endpoints = {("api.openai.com", "/v1/responses"), ("api.osv.dev", "/v1/querybatch")}
+        endpoints = {
+            ("api.openai.com", "/v1/responses"),
+            ("api.anthropic.com", "/v1/messages"),
+            ("api.osv.dev", "/v1/querybatch"),
+        }
         endpoints.update(
             (f"{region}.tts.speech.microsoft.com", "/cognitiveservices/v1")
             for region in ("eastus", "westeurope", "northeurope")

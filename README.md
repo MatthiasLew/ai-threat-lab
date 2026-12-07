@@ -140,12 +140,14 @@ authorized provider use, supply your own key through the OS environment
 (`OPENAI_API_KEY` or `GEMINI_API_KEY`) and keep it out of the JSON and repository.
 Budget limits are application-side controls, not provider billing guarantees.
 
-**Wyjaśnij raport…** in desktop Results supports a verified single audit with supported static
-HTML findings. On first use, select the supported model and enter your account's rates and
-local limits. The app saves settings under `~/.ai-threat-lab/report-explanation.json` without
-a key. Review the exact request and estimate, then type or paste your personal key in the
-masked field and explicitly send one request. The field is cleared when the dialog closes.
-**Przykład wyjaśnienia offline** opens a static example in the same app without a provider.
+The desktop generates reports locally. **Wyjaśnij raport…** in Results can optionally
+explain supported static HTML findings from a verified single report. Use
+**Ustawienia wyjaśnień** to choose a provider and reviewed model ID, and enter your
+account's rates and local limits. Each provider has its own configuration file.
+The app previews the exact destination and request body before asking for a temporary
+key and explicit consent for one request. **Przykład wyjaśnienia offline** opens a
+static example without a provider or API key.
+[Desktop settings and supported models](docs/UNIVERSITY_HANDOFF_PL.md#wyjaśnienia-raportów)
 
 In **Zapisana wiadomość e-mail**, use **Zapisz testową wiadomość .eml** to create a neutral
 local sample with reserved `example.invalid` addresses. Click **Uruchom audyt** to inspect it offline.

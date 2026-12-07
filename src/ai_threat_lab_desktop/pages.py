@@ -423,6 +423,8 @@ class ResultsPage(QWidget):
         top.addWidget(self.target, 1)
         self.explain = button("Wyjaśnij raport…")
         top.addWidget(self.explain)
+        self.explanation_settings = button("Ustawienia wyjaśnień")
+        top.addWidget(self.explanation_settings)
         top.addWidget(self.export)
         content.addLayout(top)
         metrics = QHBoxLayout()

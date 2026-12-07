@@ -116,34 +116,40 @@ class GeminiGenerateContent:
         *,
         response_schema: dict | None = None,
         timeout: int = 30,
+        api_key: str | None = None,
+        thinking_level: str | None = None,
     ) -> None:
         integer(timeout, 1, 120, "Gemini request timeout")
         self.client = client
         self.response_schema = response_schema
         self.timeout = timeout
+        self._api_key = api_key
+        self.thinking_level = thinking_level
 
-    def respond(
+    def request_body(
         self,
         model: str,
         instructions: str,
         prompt: str,
         max_output_tokens: int,
-    ) -> tuple[str, int, int]:
+    ) -> bytes:
         clean_model = validate_gemini_model(model)
         require_text(instructions, "Gemini system instructions")
         require_text(prompt, "Gemini prompt")
         integer(max_output_tokens, 16, 4096, "max_output_tokens")
-
-        token = os.environ.get("GEMINI_API_KEY")
-        if not token or not token.strip() or any(ord(c) < 32 or ord(c) == 127 for c in token):
-            raise ProviderError("GEMINI_API_KEY is missing")
 
         generation_config: dict = {
             "maxOutputTokens": max_output_tokens,
             "temperature": 0.0,
             "candidateCount": 1,
         }
-        if clean_model.startswith("gemini-2.5"):
+        if self.thinking_level is not None:
+            generation_config.pop("temperature")
+            generation_config["thinkingConfig"] = {
+                "thinkingLevel": self.thinking_level,
+                "includeThoughts": False,
+            }
+        elif clean_model.startswith("gemini-2.5"):
             generation_config["thinkingConfig"] = {"thinkingBudget": 0}
         if self.response_schema is not None:
             generation_config["responseMimeType"] = "application/json"
@@ -167,8 +173,30 @@ class GeminiGenerateContent:
             },
             "generationConfig": generation_config,
         }
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        url = GEMINI_ENDPOINT_TEMPLATE.format(model=clean_model)
+        if self.thinking_level is not None:
+            payload.pop("toolConfig")  # No tools are defined for the desktop request.
+        return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+    def respond(
+        self, model: str, instructions: str, prompt: str, max_output_tokens: int,
+    ) -> tuple[str, int, int]:
+        ephemeral = self._api_key is not None
+        token = self._api_key if ephemeral else os.environ.get("GEMINI_API_KEY")
+        if not token or not token.strip() or any(ord(c) < 32 or ord(c) == 127 for c in token):
+            raise ProviderError("GEMINI_API_KEY is missing")
+        body = self.request_body(model, instructions, prompt, max_output_tokens)
+        url = GEMINI_ENDPOINT_TEMPLATE.format(model=validate_gemini_model(model))
+        if not ephemeral:
+            return self._respond(url, body, token, max_output_tokens)
+        try:
+            text, inputs, outputs = self._respond(url, body, token, max_output_tokens)
+            if token in text:
+                raise ProviderError("Provider echoed a credential")
+            return text, inputs, outputs
+        except Exception:
+            raise ProviderError("Report explanation provider request failed") from None
+
+    def _respond(self, url, body, token, max_output_tokens):
         try:
             response = self.client.request(
                 url,
@@ -186,6 +214,8 @@ class GeminiGenerateContent:
             ) from None
 
         if getattr(response, "status", None) != 200:
+            if self._api_key is not None:
+                raise ProviderError("Provider returned an unsuccessful status")
             status = getattr(response, "status", "unknown")
             detail_msg = ""
             try:
@@ -247,6 +277,12 @@ class GeminiGenerateContent:
         for part in parts:
             if not isinstance(part, dict):
                 raise ProviderError("Gemini API returned an invalid response")
+            if self._api_key is not None and (
+                not set(part) <= {"text", "thought", "thoughtSignature"}
+                or part.get("thought") is True
+                or "text" not in part
+            ):
+                raise ProviderError("Unexpected content in a text-only response")
             if "functionCall" in part or "executableCode" in part:
                 raise ProviderError("Gemini response attempted unauthorized tool execution")
             if "text" in part:
@@ -282,6 +318,15 @@ class GeminiGenerateContent:
         total_tokens = usage.get("totalTokenCount")
         if total_tokens is not None and (type(total_tokens) is not int or total_tokens < 0):
             raise ProviderError("Gemini API returned an invalid response")
+        if self._api_key is not None and (
+            len(candidates) != 1
+            or "candidatesTokenCount" not in usage
+            or not outputs
+            or cached > inputs
+            or usage.get("toolUsePromptTokenCount", 0) != 0
+            or total_tokens != inputs + billed_outputs
+        ):
+            raise ProviderError("Incomplete or inconsistent provider usage")
         if type(total_tokens) is int and total_tokens > inputs + billed_outputs:
             billed_outputs = total_tokens - inputs
 

@@ -254,3 +254,38 @@ def test_call_post_other_routes_fail_before_dns(monkeypatch, host, path):
     monkeypatch.setattr(module, "public_address", forbidden)
     with pytest.raises(ValidationError):
         PublicHTTPS([host]).request("https://" + host + path, method="POST")
+
+
+@pytest.mark.parametrize(("host", "route", "header"), [
+    ("api.openai.com", "/v1/responses", "Authorization"),
+    (
+        "generativelanguage.googleapis.com",
+        "/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "x-goog-api-key",
+    ),
+    ("api.anthropic.com", "/v1/messages", "x-api-key"),
+])
+def test_explanation_post_does_not_follow_redirect(monkeypatch, host, route, header):
+    class Redirect(Connection):
+        instances = []
+        status = 307
+
+        def getheaders(self):
+            return [("Location", "https://not-approved.invalid/forward")]
+
+    resolved = []
+
+    def pin(name):
+        resolved.append(name)
+        return "8.8.8.8"
+
+    monkeypatch.setattr(module, "public_address", pin)
+    monkeypatch.setattr(module, "_PinnedHTTPS", Redirect)
+    client = PublicHTTPS([host], max_requests=1)
+    response = client.request(
+        f"https://{host}{route}", method="POST", body=b"{}", headers={header: "fixture-only"},
+    )
+    assert response.status == 307 and resolved == [host]
+    [connection] = Redirect.instances
+    assert connection.closed and connection.requested[0] == ("POST", route)
+    assert client.requests == 1

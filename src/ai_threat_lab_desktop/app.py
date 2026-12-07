@@ -38,10 +38,15 @@ from ai_threat_lab.interactive_menu import validate_output_directory
 from ai_threat_lab.path_utils import clean_user_path, get_unique_audit_directory
 from ai_threat_lab.scan_bundle import compare_bundles, read_bundle
 
-from .explanation_dialog import configure_explanation, confirm_explanation
+from .explanation_dialog import (
+    choose_explanation_provider,
+    configure_explanation,
+    confirm_explanation,
+)
 from .pages import LANGUAGE, MODULES, AuditPage, HistoryPage, ResultsPage, scroll_area
 from .report_explanation import (
     ExplanationConfigMissing,
+    ExplanationProviderRequired,
     PreparedExplanation,
     prepare_explanation,
 )
@@ -216,6 +221,9 @@ class MainWindow(QMainWindow):
         audit.cancel.clicked.connect(self.cancel_audit)
         self.results.export.clicked.connect(self.export_report)
         self.results.explain.clicked.connect(self.explain_report)
+        self.results.explanation_settings.clicked.connect(
+            lambda: configure_explanation(self, editing=True)
+        )
         self.results.limitations.clicked.connect(self.show_limitations)
         self.history.choose.clicked.connect(self.choose_history_dir)
         self.history.refresh.clicked.connect(self.load_history)
@@ -339,6 +347,7 @@ class MainWindow(QMainWindow):
             self.audit.recursive, self.audit.osv, self.audit.osv_pages, self.audit.osv_cache,
             self.audit.baseline, self.audit.browse_baseline, self.audit.browse_osv_cache,
             self.results.export, self.results.explain, self.results.limitations,
+            self.results.explanation_settings,
             self.history.choose, self.history.refresh, self.history.table,
         ):
             widget.setEnabled(not busy)
@@ -629,29 +638,32 @@ class MainWindow(QMainWindow):
             "Ustalenie przykładowe: strona ładuje zewnętrzny skrypt bez deklarowanej "
             "kontroli integralności.\n\n"
             "Do sprawdzenia: potwierdź źródło skryptu i sposób weryfikacji jego integralności.\n\n"
-            "To gotowy przykład wyświetlany offline. Nie powstaje raport ani żądanie do OpenAI.",
+            "To gotowy przykład wyświetlany offline. Nie powstaje raport ani żądanie do dostawcy.",
         )
 
     def explain_report(self) -> None:
         run_dir = self.results.run_dir
         if run_dir is not None:
-            self.begin(
-                "Przygotowywanie podglądu wyjaśnienia…",
-                lambda _: prepare_explanation(run_dir),
-                self.request_explanation,
-                lambda error: self.explanation_setup_or_error(run_dir, error),
-            )
+            self.prepare_report_explanation(run_dir)
 
-    def explanation_setup_or_error(self, run_dir: Path, error: Exception) -> None:
-        if not isinstance(error, ExplanationConfigMissing):
+    def prepare_report_explanation(self, run_dir: Path, provider: str | None = None) -> None:
+        self.begin(
+            "Przygotowywanie podglądu wyjaśnienia…",
+            lambda _: prepare_explanation(run_dir, provider),
+            self.request_explanation,
+            self.show_error if provider else lambda error: self.choose_explanation(run_dir, error),
+        )
+
+    def choose_explanation(self, run_dir: Path, error: Exception) -> None:
+        if isinstance(error, ExplanationConfigMissing):
+            provider = configure_explanation(self)
+        elif isinstance(error, ExplanationProviderRequired):
+            provider = choose_explanation_provider(self, error.providers)
+        else:
             self.show_error(error)
-        elif configure_explanation(self):
-            self.begin(
-                "Przygotowywanie podglądu wyjaśnienia…",
-                lambda _: prepare_explanation(run_dir),
-                self.request_explanation,
-                self.show_error,
-            )
+            return
+        if provider:
+            self.prepare_report_explanation(run_dir, provider)
 
     def request_explanation(self, prepared: PreparedExplanation) -> None:
         key = confirm_explanation(self, prepared)

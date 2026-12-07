@@ -29,20 +29,33 @@ Na Lenovo przebieg przeszedł w zainstalowanym GUI poza ekranem. Test repozytori
 
 ## Wyjaśnienia raportów
 
-Użyj zwykłej aplikacji. W **Nowy audyt** dostępny jest **Przykład wyjaśnienia offline**
-na fikcyjnych danych. Klucz nie jest potrzebny do tej symulacji, audytu ani pracy z raportami.
+Raport powstaje lokalnie. W **Nowy audyt** przycisk **Przykład wyjaśnienia offline**
+pokazuje gotową symulację na fikcyjnych danych. Klucz dostawcy jest potrzebny do
+opcjonalnego żądania wyjaśnienia. Zapis próbki EML, audyt lokalny i raport działają bez niego.
 
-W **Wynikach** zweryfikowanego raportu z obsługiwanymi ustaleniami HTML kliknij
-**Wyjaśnij raport…**. Przy pierwszym użyciu wybierz obsługiwany model
-`gpt-4.1-mini-2025-04-14` i podaj stawki swojego konta w USD, dzienny budżet i limity.
-Zapis do `%USERPROFILE%\.ai-threat-lab\report-explanation.json` odbywa się lokalnie.
-Jeśli istniejący plik jest niepoprawny, popraw go zgodnie z polami
-`examples/ai-budget.json`, używając własnych stawek i `cache_ttl_seconds` równego `0`.
+W **Wynikach** kliknij **Ustawienia wyjaśnień** albo rozpocznij od **Wyjaśnij raport…**
+na zweryfikowanym raporcie z obsługiwanymi ustaleniami HTML. Wybierz dostawcę i identyfikator
+modelu. Wpisz stawki konta za milion tokenów wejścia i wyjścia w USD, dzienny budżet
+oraz limity. Zmiana modelu wymaga ponownego wpisania stawek.
 
-W osobnym oknie sprawdź podgląd i szacowany koszt. Klucz wpisz lub wklej w zamaskowanym
-polu tylko wtedy, gdy chcesz zezwolić na jedno żądanie. Klucz pozostaje poza plikiem
-ustawień. Rozliczenie dostawcy może się różnić od lokalnego szacunku.
+| Dostawca | Obsługiwane identyfikatory | Plik w katalogu `%USERPROFILE%\.ai-threat-lab` |
+| --- | --- | --- |
+| OpenAI | `gpt-4.1-mini-2025-04-14` (dotychczasowy), `gpt-5.4-mini` | `report-explanation.json` |
+| Google Gemini Developer API | `gemini-3.5-flash-lite`, `gemini-3.6-flash` | `report-explanation-gemini.json` |
+| Anthropic Claude | `claude-haiku-5-5`, `claude-sonnet-4-6` | `report-explanation-claude.json` |
 
+Istniejący plik OpenAI ładuje się jako ustawienia OpenAI. Jeśli zapisano kilka
+konfiguracji, wybierz dostawcę dla danego wyjaśnienia. Formularz zapisuje tylko
+ustawienia wybranego dostawcy. Uszkodzony plik można poprawić zgodnie z polami
+`examples/ai-budget.json`, ze stawkami własnego konta i `cache_ttl_seconds` równym `0`.
+
+Okno zgody pokazuje dostawcę, adres HTTPS, treść jednego żądania i lokalny szacunek
+kosztu. Wpisz lub wklej klucz tego dostawcy w zamaskowanym polu, gdy chcesz wysłać
+żądanie. Klucz pozostaje poza plikiem ustawień. Dzienny rejestr żądań i wydatków jest
+wspólny dla dostawców. W rejestrze Gemini tokeny myślenia liczą się jako tokeny wyjścia,
+a Claude raportuje łączną liczbę tokenów wyjścia. Po błędzie z niepotwierdzonym użyciem
+pozostaje lokalna rezerwacja. Szacunki zależą od podanych stawek, a rzeczywiste
+rozliczenie i dostępność modeli zależą od dostawcy i konta.
 
 ## Granice
 
