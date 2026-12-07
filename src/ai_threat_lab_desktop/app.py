@@ -38,9 +38,13 @@ from ai_threat_lab.interactive_menu import validate_output_directory
 from ai_threat_lab.path_utils import clean_user_path, get_unique_audit_directory
 from ai_threat_lab.scan_bundle import compare_bundles, read_bundle
 
-from .explanation_dialog import confirm_explanation
+from .explanation_dialog import configure_explanation, confirm_explanation
 from .pages import LANGUAGE, MODULES, AuditPage, HistoryPage, ResultsPage, scroll_area
-from .report_explanation import PreparedExplanation, prepare_explanation
+from .report_explanation import (
+    ExplanationConfigMissing,
+    PreparedExplanation,
+    prepare_explanation,
+)
 from .targets import (
     TARGET_TYPES,
     AuditFieldError,
@@ -203,6 +207,7 @@ class MainWindow(QMainWindow):
         audit.osv_cache.textChanged.connect(lambda: audit.clear_field_error("osv_cache"))
         audit.browse_target.clicked.connect(self.choose_target)
         audit.save_test_eml.clicked.connect(self.save_test_eml)
+        audit.explanation_example.clicked.connect(self.show_explanation_example)
         audit.browse_output.clicked.connect(self.choose_report_dir)
         audit.browse_baseline.clicked.connect(self.choose_baseline)
         audit.browse_osv_cache.clicked.connect(self.choose_osv_cache)
@@ -328,6 +333,7 @@ class MainWindow(QMainWindow):
         for widget in (
             *self.navigation.buttons(), self.audit.preview, self.audit.start,
             self.audit.browse_target, self.audit.save_test_eml, self.audit.browse_output,
+            self.audit.explanation_example,
             self.audit.target, self.audit.output, self.audit.profile, self.audit.limit,
             self.audit.mode, self.audit.dkim, self.audit.report_language,
             self.audit.recursive, self.audit.osv, self.audit.osv_pages, self.audit.osv_cache,
@@ -616,9 +622,30 @@ class MainWindow(QMainWindow):
         ))
         self.text_dialog("Zakres i ograniczenia", self.results.target.text(), "\n\n".join(sections))
 
+    def show_explanation_example(self) -> None:
+        self.text_dialog(
+            "Symulacja lokalna",
+            "Przykład wyjaśnienia na fikcyjnych danych",
+            "Ustalenie przykładowe: strona ładuje zewnętrzny skrypt bez deklarowanej "
+            "kontroli integralności.\n\n"
+            "Do sprawdzenia: potwierdź źródło skryptu i sposób weryfikacji jego integralności.\n\n"
+            "To gotowy przykład wyświetlany offline. Nie powstaje raport ani żądanie do OpenAI.",
+        )
+
     def explain_report(self) -> None:
         run_dir = self.results.run_dir
         if run_dir is not None:
+            self.begin(
+                "Przygotowywanie podglądu wyjaśnienia…",
+                lambda _: prepare_explanation(run_dir),
+                self.request_explanation,
+                lambda error: self.explanation_setup_or_error(run_dir, error),
+            )
+
+    def explanation_setup_or_error(self, run_dir: Path, error: Exception) -> None:
+        if not isinstance(error, ExplanationConfigMissing):
+            self.show_error(error)
+        elif configure_explanation(self):
             self.begin(
                 "Przygotowywanie podglądu wyjaśnienia…",
                 lambda _: prepare_explanation(run_dir),

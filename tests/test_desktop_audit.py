@@ -699,3 +699,171 @@ def test_offline_report_explanation(desktop, tmp_path, monkeypatch, case):
     else:
         assert not replies
         assert len(failure_dialogs) == 1
+
+
+@pytest.mark.parametrize("case", ["save", "cancel", "existing", "race", "ineligible"])
+def test_report_explanation_first_run(desktop, tmp_path, monkeypatch, case):
+    import json
+    import socket
+    from pathlib import Path
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLineEdit, QPlainTextEdit
+
+    from ai_threat_lab.gui_api import run_audit
+    from ai_threat_lab_desktop import report_explanation
+
+    attempts = []
+
+    def blocked(*_args, **_kwargs):
+        attempts.append("network")
+        raise AssertionError("First-run setup cannot use the network")
+
+    monkeypatch.setattr(socket, "socket", blocked)
+    monkeypatch.setattr(socket, "getaddrinfo", blocked)
+    monkeypatch.setattr(report_explanation, "PublicHTTPS", blocked)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    path = tmp_path / ".ai-threat-lab" / "report-explanation.json"
+    original = b"{invalid"
+    if case == "existing":
+        path.parent.mkdir()
+        path.write_bytes(original)
+
+    html = tmp_path / "sample.html"
+    sample = (
+        '<form action="https://example.invalid/demo" method="get">'
+        '<input type="password" name="sample"></form>'
+    )
+    html.write_text("<p>Example</p>" if case == "ineligible" else sample, encoding="utf-8")
+    run = tmp_path / "run"
+    run_audit(html, output_dir=run)
+    window, errors = desktop
+    window.load_results(run)
+    wait_until_idle(window)
+    assert not errors
+
+    stages = []
+    failures = []
+
+    def handle_dialog():
+        modal = QApplication.activeModalWidget()
+        if modal is None:
+            return
+        try:
+            buttons = modal.findChild(QDialogButtonBox)
+            cancel = next(
+                b for b in buttons.buttons()
+                if buttons.buttonRole(b) == QDialogButtonBox.ButtonRole.RejectRole
+            )
+            assert cancel.isDefault()
+            assert not attempts
+            if modal.windowTitle() == "Pierwsza konfiguracja wyjaśnień":
+                stages.append("setup")
+                fields = {
+                    field.objectName(): field for field in modal.findChildren(QLineEdit)
+                    if field.objectName() in {
+                        "input_usd_per_million", "output_usd_per_million", "daily_budget_usd",
+                    }
+                }
+                assert len(fields) == 3 and all(not field.text() for field in fields.values())
+                assert modal.findChild(QPlainTextEdit) is None
+                save = next(b for b in buttons.buttons() if b is not cancel)
+                save.click()
+                assert modal.isVisible() and not path.exists()
+                if case == "cancel":
+                    cancel.click()
+                    return
+                for field in fields.values():
+                    field.setText("1,25")
+                if case == "save":
+                    fields["output_usd_per_million"].setText("-1")
+                    save.click()
+                    assert modal.isVisible() and not path.exists()
+                    fields["output_usd_per_million"].setText("1,25")
+                if case == "race":
+                    path.parent.mkdir()
+                    path.write_bytes(original)
+                save.click()
+                if case == "race":
+                    assert modal.isVisible() and path.read_bytes() == original
+                    cancel.click()
+                else:
+                    assert not modal.isVisible()
+                    assert json.loads(path.read_text(encoding="utf-8")) == {
+                        "schema_version": 1,
+                        "model": report_explanation.MODEL,
+                        "input_usd_per_million": "1.25",
+                        "output_usd_per_million": "1.25",
+                        "daily_budget_usd": "1.25",
+                        "max_input_bytes": 12000,
+                        "max_output_tokens": 600,
+                        "max_calls_per_day": 1,
+                        "cache_ttl_seconds": 0,
+                        "namespace": "default",
+                    }
+            else:
+                assert modal.windowTitle() == "Wyjaśnij raport przez OpenAI"
+                stages.append("consent")
+                key = modal.findChild(QLineEdit)
+                assert not key.text() and key.echoMode() == QLineEdit.EchoMode.Password
+                preview = modal.findChild(QPlainTextEdit).toPlainText()
+                assert "html_password_form_get" in preview and "example.invalid" not in preview
+                cancel.click()
+        except Exception as exc:
+            failures.append(exc)
+            modal.reject()
+
+    timer = QTimer(window)
+    timer.timeout.connect(handle_dialog)
+    timer.start(20)
+    try:
+        window.results.explain.click()
+        wait_until_idle(window)
+    finally:
+        timer.stop()
+    assert not failures and not attempts
+    assert not path.with_suffix(".sqlite").exists()
+    if case == "save":
+        assert stages == ["setup", "consent"] and not errors
+    elif case in {"cancel", "race"}:
+        assert stages == ["setup"] and not errors
+    else:
+        assert not stages and len(errors) == 1
+    if case in {"existing", "race"}:
+        assert path.read_bytes() == original
+    if case in {"cancel", "ineligible"}:
+        assert not path.parent.exists()
+
+
+def test_static_explanation_example_is_local_only(desktop, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit
+
+    window, errors = desktop
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    observed = []
+
+    def inspect():
+        modal = QApplication.activeModalWidget()
+        if modal is None:
+            return
+        timer.stop()
+        observed.append((
+            modal.windowTitle(),
+            modal.findChild(QPlainTextEdit).toPlainText(),
+            modal.findChild(QLineEdit),
+        ))
+        modal.reject()
+
+    timer = QTimer(window)
+    timer.timeout.connect(inspect)
+    timer.start(20)
+    window.audit.explanation_example.click()
+    [(title, body, input_field)] = observed
+    assert title == "Symulacja lokalna"
+    assert "gotowy przykład wyświetlany offline" in body
+    assert input_field is None and window.results.run_dir is None
+    assert not (tmp_path / ".ai-threat-lab").exists()
+    assert not errors

@@ -174,6 +174,8 @@ class AuditPage(QWidget):
         content.addWidget(self.target_hint)
         self.save_test_eml = button("Zapisz testową wiadomość .eml")
         content.addWidget(self.save_test_eml, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.explanation_example = button("Przykład wyjaśnienia offline")
+        content.addWidget(self.explanation_example, alignment=Qt.AlignmentFlag.AlignLeft)
         self.dkim = QLineEdit()
         self.dkim.setPlaceholderText("np. google")
         self.dkim_label = field("Selektor DKIM (opcjonalny)", self.dkim)

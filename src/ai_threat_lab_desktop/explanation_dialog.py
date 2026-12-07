@@ -3,16 +3,27 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
     QHBoxLayout,
     QLineEdit,
     QPlainTextEdit,
+    QSpinBox,
     QVBoxLayout,
 )
 
-from .report_explanation import PreparedExplanation, valid_key
-from .widgets import button, label
+from ai_threat_lab.models import ValidationError
+
+from .report_explanation import (
+    MODEL,
+    PreparedExplanation,
+    save_explanation_config,
+    valid_key,
+    validate_explanation_config,
+)
+from .widgets import button, label, notice
 
 
 class PersonalKeyEdit(QLineEdit):
@@ -32,6 +43,82 @@ class PersonalKeyEdit(QLineEdit):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+
+
+def configure_explanation(parent) -> bool:
+    dialog = QDialog(parent)
+    dialog.setWindowTitle("Pierwsza konfiguracja wyjaśnień")
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(label(
+        "Podaj stawki swojego konta i lokalne limity. Zapis ustawień odbywa się offline. "
+        "Klucz podasz dopiero w osobnym oknie podglądu żądania.",
+        wrap=True,
+    ))
+    form = QFormLayout()
+    layout.addLayout(form)
+    model = QComboBox()
+    model.addItem(MODEL)
+    form.addRow("Model OpenAI", model)
+    amounts = {}
+    for field, caption in (
+        ("input_usd_per_million", "Wejście (USD za 1 mln tokenów)"),
+        ("output_usd_per_million", "Wyjście (USD za 1 mln tokenów)"),
+        ("daily_budget_usd", "Dzienny budżet lokalny (USD)"),
+    ):
+        entry = QLineEdit()
+        entry.setObjectName(field)
+        entry.setMaxLength(32)
+        form.addRow(caption, entry)
+        amounts[field] = entry
+    limits = {}
+    for field, caption, minimum, maximum, default in (
+        ("max_input_bytes", "Limit wejścia (bajty)", 256, 100000, 12000),
+        ("max_output_tokens", "Limit odpowiedzi (tokeny)", 16, 4096, 600),
+        ("max_calls_per_day", "Limit żądań dziennie", 1, 10000, 1),
+    ):
+        entry = QSpinBox()
+        entry.setRange(minimum, maximum)
+        entry.setValue(default)
+        form.addRow(caption, entry)
+        limits[field] = entry
+    status = label(wrap=True)
+    layout.addWidget(status)
+
+    def save():
+        raw = {
+            "schema_version": 1,
+            "model": model.currentText(),
+            "cache_ttl_seconds": 0,
+            **{name: entry.text().strip().replace(",", ".") for name, entry in amounts.items()},
+            **{name: entry.value() for name, entry in limits.items()},
+        }
+        try:
+            config = validate_explanation_config(raw)
+        except ValidationError:
+            notice(
+                status,
+                "Podaj dodatnie stawki i budżet w USD, z maksymalnie 9 miejscami po przecinku.",
+                "error",
+            )
+            return
+        try:
+            save_explanation_config(config)
+        except ValidationError as error:
+            notice(status, str(error), "error")
+            return
+        dialog.accept()
+
+    buttons = QDialogButtonBox()
+    cancel = buttons.addButton("Anuluj", QDialogButtonBox.ButtonRole.RejectRole)
+    confirm = buttons.addButton("Zapisz lokalnie", QDialogButtonBox.ButtonRole.AcceptRole)
+    confirm.setAutoDefault(False)
+    cancel.setDefault(True)
+    buttons.accepted.connect(save)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    dialog.resize(520, dialog.sizeHint().height())
+    return dialog.exec() == QDialog.DialogCode.Accepted
 
 
 def confirm_explanation(parent, prepared: PreparedExplanation) -> str | None:

@@ -22,10 +22,27 @@ py -3.12 -m venv .venv
 
 1. W **Nowy audyt** wybierz **Zapisana wiadomość e-mail**.
 2. Kliknij **Zapisz testową wiadomość .eml** i wybierz nową nazwę w lokalnym katalogu. Próbka zawiera stały tekst i adresy `example.invalid`. Funkcja zapisuje plik bez wysyłki i śledzenia.
-3. Kliknij **Uruchom audyt**. Dla tej próbki pojawi się **Brak ustaleń w lokalnym pliku .eml**. Wybierz **Zakres i ograniczenia**, aby zobaczyć pominięte kontrole.
+3. Kliknij **Uruchom audyt**. Dla tej próbki pojawi się **Brak ustaleń w lokalnym pliku .eml**. Wybierz **Zakres i ograniczenia**, aby zobaczyć uwagi o zakresie.
 4. Kliknij **Eksportuj raport…** w wynikach i wybierz format oraz nową nazwę. Aby wrócić do zapisanego audytu, przejdź do **Historii**, zaznacz przebieg i kliknij **Otwórz wyniki**.
 
 Na Lenovo przebieg przeszedł w zainstalowanym GUI poza ekranem. Test repozytorium blokuje połączenia i sprawdza, czy plik po analizie jest identyczny. [Test zapisu i analizy](../tests/test_desktop_audit.py#L326-L370)
+
+## Wyjaśnienia raportów
+
+Użyj zwykłej aplikacji. W **Nowy audyt** dostępny jest **Przykład wyjaśnienia offline**
+na fikcyjnych danych. Klucz nie jest potrzebny do tej symulacji, audytu ani pracy z raportami.
+
+W **Wynikach** zweryfikowanego raportu z obsługiwanymi ustaleniami HTML kliknij
+**Wyjaśnij raport…**. Przy pierwszym użyciu wybierz obsługiwany model
+`gpt-4.1-mini-2025-04-14` i podaj stawki swojego konta w USD, dzienny budżet i limity.
+Zapis do `%USERPROFILE%\.ai-threat-lab\report-explanation.json` odbywa się lokalnie.
+Jeśli istniejący plik jest niepoprawny, popraw go zgodnie z polami
+`examples/ai-budget.json`, używając własnych stawek i `cache_ttl_seconds` równego `0`.
+
+W osobnym oknie sprawdź podgląd i szacowany koszt. Klucz wpisz lub wklej w zamaskowanym
+polu tylko wtedy, gdy chcesz zezwolić na jedno żądanie. Klucz pozostaje poza plikiem
+ustawień. Rozliczenie dostawcy może się różnić od lokalnego szacunku.
+
 
 ## Granice
 

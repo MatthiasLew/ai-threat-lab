@@ -6,8 +6,9 @@ import json
 import os
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from ai_threat_lab.ai_costs import AIConfig, CostLedger, OpenAIResponses, compact_evidence, money
 from ai_threat_lab.ai_review import (
@@ -131,20 +132,72 @@ def valid_key(key: str) -> bool:
     return bool(re.fullmatch(r"sk-[A-Za-z0-9_-]{16,253}", key))
 
 
-def prepare_explanation(run_dir: Path) -> PreparedExplanation:
-    evidence = minimized_report(run_dir)
-    settings = Path.home() / ".ai-threat-lab"
-    config_path = settings / "report-explanation.json"
-    require_local_path(config_path)
-    if not config_path.is_file():
-        raise ValidationError("Brak lokalnej konfiguracji .ai-threat-lab/report-explanation.json.")
-    raw = document(read_regular(config_path, 8192))
+class ExplanationConfigMissing(ValidationError):
+    """An eligible report can continue through first-time local setup."""
+
+
+def explanation_config_path() -> Path:
+    return Path.home() / ".ai-threat-lab" / "report-explanation.json"
+
+
+def validate_explanation_config(raw: dict) -> AIConfig:
     required = {"daily_budget_usd", "max_input_bytes", "max_output_tokens"}
     if not required.issubset(raw):
         raise ValidationError("Konfiguracja musi określać budżet i limity wejścia oraz wyjścia.")
     config = AIConfig.from_document(raw)
     if config.model != MODEL or config.cache_ttl_seconds != 0:
         raise ValidationError(f"Wybierz model {MODEL} i wyłącz zapisywanie odpowiedzi w cache.")
+    return config
+
+
+def load_explanation_config(path: Path) -> AIConfig:
+    require_local_path(path)
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        raise ExplanationConfigMissing("Brak lokalnej konfiguracji wyjaśnień.") from None
+    except OSError:
+        raise ValidationError("Nie można odczytać lokalnej konfiguracji wyjaśnień.") from None
+    try:
+        return validate_explanation_config(document(read_regular(path, 8192)))
+    except (OSError, ValueError):
+        raise ValidationError(
+            "Sprawdź istniejący plik .ai-threat-lab/report-explanation.json. "
+            "Popraw go zgodnie z instrukcją. Aplikacja zachowała plik."
+        ) from None
+
+
+def save_explanation_config(config: AIConfig) -> None:
+    path = explanation_config_path()
+    require_local_path(path)
+    try:
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        require_local_path(path)
+        # Publish a complete file atomically under a name that must be absent.
+        with TemporaryDirectory(dir=path.parent) as directory:
+            staged = Path(directory) / path.name
+            staged.write_text(
+                json.dumps({"schema_version": 1, **asdict(config)}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            require_local_path(path)
+            if os.name == "nt":
+                staged.rename(path)
+            else:
+                os.link(staged, path)
+    except FileExistsError:
+        raise ValidationError(
+            "Plik konfiguracji już istnieje. Zamknij to okno i ponów próbę."
+        ) from None
+    except OSError:
+        raise ValidationError("Nie można zapisać lokalnej konfiguracji wyjaśnień.") from None
+
+
+def prepare_explanation(run_dir: Path) -> PreparedExplanation:
+    evidence = minimized_report(run_dir)
+    config_path = explanation_config_path()
+    config = load_explanation_config(config_path)
+    settings = config_path.parent
     provider = OpenAIResponses(None, text_format=TEXT_FORMAT)
     service, evidence = review_service(config, None, provider, evidence, language="pl")
     prompt = compact_evidence(evidence, config.max_input_bytes)

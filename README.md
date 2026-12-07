@@ -141,11 +141,11 @@ authorized provider use, supply your own key through the OS environment
 Budget limits are application-side controls, not provider billing guarantees.
 
 **Wyjaśnij raport…** in desktop Results supports a verified single audit with supported static
-HTML findings. Copy `examples/ai-budget.json` to `~/.ai-threat-lab/report-explanation.json`, set
-`model` to `gpt-4.1-mini-2025-04-14`, and configure the rates and local limits for your account.
-The desktop uses a separate local cost ledger in that directory. Review the request and estimate,
-type or explicitly paste a personal key in the masked field, and explicitly send one request. The key is cleared
-from the field when the dialog closes.
+HTML findings. On first use, select the supported model and enter your account's rates and
+local limits. The app saves settings under `~/.ai-threat-lab/report-explanation.json` without
+a key. Review the exact request and estimate, then type or paste your personal key in the
+masked field and explicitly send one request. The field is cleared when the dialog closes.
+**Przykład wyjaśnienia offline** opens a static example in the same app without a provider.
 
 In **Zapisana wiadomość e-mail**, use **Zapisz testową wiadomość .eml** to create a neutral
 local sample with reserved `example.invalid` addresses. Click **Uruchom audyt** to inspect it offline.
