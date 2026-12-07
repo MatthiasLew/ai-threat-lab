@@ -27,7 +27,7 @@ from .evidence import evidence_digest, interpretation_evidence
 from .finding_details import detailed_findings, validate_report_language
 from .i18n import t
 from .models import ValidationError
-from .pdf_writer import PDFDocument
+from .pdf_writer import PDFDocument, string_width
 
 # Color palette
 COLOR_PRIMARY = (0.08, 0.16, 0.32)  # Dark Navy #142852
@@ -705,6 +705,21 @@ def validate_ai_review_binding(report: dict, ai_review: dict) -> None:
         raise ValidationError("AI review or technical evidence has an invalid schema") from exc
 
 
+def _fit_label(text: str, width: float, font: str, size: float) -> str:
+    """Fit a repeated label in a fixed field; the scope contains the full target."""
+    text = " ".join(text.split())
+    if string_width(text, font, size) <= width:
+        return text
+    remaining = width - string_width("…", font, size)
+    end = 0
+    for char in text:
+        remaining -= string_width(char, font, size)
+        if remaining < 0:
+            break
+        end += 1
+    return text[:end].rstrip() + "…"
+
+
 def generate_pdf_report(
     report: dict[str, Any],
     *,
@@ -816,7 +831,7 @@ def generate_pdf_report(
     doc.text(
         doc.margin_x + 16,
         doc.height - 175,
-        project_title_label,
+        _fit_label(project_title_label, doc.content_width - 32, "Helvetica-Bold", 14),
         font="Helvetica-Bold",
         size=14,
         color=COLOR_SECONDARY,
@@ -827,7 +842,7 @@ def generate_pdf_report(
     doc.text(
         doc.margin_x + 16,
         doc.height - 200,
-        path_label,
+        _fit_label(path_label, doc.content_width - 32, "Courier", 8.5),
         font="Courier",
         size=8.5,
         color=COLOR_TEXT_MUTED,
@@ -835,10 +850,6 @@ def generate_pdf_report(
 
     # Metadata Box
     meta_y = doc.height - 250
-    doc.rect(
-        doc.margin_x, meta_y - 125, doc.content_width, 125, fill=(1, 1, 1), stroke=COLOR_BORDER
-    )
-
     status_label = "CZĘŚCIOWY (PARTIAL)" if is_partial else status.upper()
     if target_kind == "website":
         scope_label = (
@@ -911,7 +922,13 @@ def generate_pdf_report(
         ),
     ]
 
+    row_spacing = 19
     curr_row_y = meta_y - 18
+    meta_height = 18 + (len(meta_rows) - 1) * row_spacing + 8
+    doc.rect(
+        doc.margin_x, meta_y - meta_height, doc.content_width, meta_height,
+        fill=(1, 1, 1), stroke=COLOR_BORDER,
+    )
     for label, val in meta_rows:
         doc.text(
             doc.margin_x + 16,
@@ -924,12 +941,12 @@ def generate_pdf_report(
         doc.text(
             doc.margin_x + 160,
             curr_row_y,
-            val,
+            _fit_label(val, doc.content_width - 176, "Helvetica", 9),
             font="Helvetica",
             size=9,
             color=COLOR_TEXT_DARK,
         )
-        curr_row_y -= 19
+        curr_row_y -= row_spacing
 
     # Scope Disclaimer Box
     disc_y = doc.height - 395
@@ -1262,37 +1279,44 @@ def generate_pdf_report(
             ("Tryb analizy" if pl else "Analysis Mode", ai_mode_str),
         ]
 
-    scope_box_h = 20 + len(s_rows) * 16
-    doc.rect(
-        doc.margin_x,
-        doc.cursor_y - scope_box_h,
-        doc.content_width,
-        scope_box_h,
-        fill=COLOR_BG_CARD,
-        stroke=COLOR_BORDER,
-    )
+    if target_kind != "website" and (
+        _fit_label(path_label, doc.content_width - 32, "Courier", 8.5) != path_label
+    ):
+        s_rows.insert(0, ("Adres celu" if pl else "Target Address", target_path_str))
 
-    sy = doc.cursor_y - 15
-    for slabel, sval in s_rows:
-        doc.text(
-            doc.margin_x + 12,
-            sy,
-            f"{slabel}:",
-            font="Helvetica-Bold",
-            size=8.5,
-            color=COLOR_SECONDARY,
+    scope_value_width = doc.content_width - 162
+    scope_rows = [
+        (label, doc.wrap_text(value, scope_value_width, size=8.5) or [""])
+        for label, value in s_rows
+    ]
+    scope_box_h = 20 + sum(16 + 12 * (len(lines) - 1) for _, lines in scope_rows)
+    if doc.cursor_y - scope_box_h >= doc.margin_bottom:
+        doc.rect(
+            doc.margin_x,
+            doc.cursor_y - scope_box_h,
+            doc.content_width,
+            scope_box_h,
+            fill=COLOR_BG_CARD,
+            stroke=COLOR_BORDER,
         )
-        doc.text(
-            doc.margin_x + 150,
-            sy,
-            sval,
-            font="Helvetica",
-            size=8.5,
-            color=COLOR_TEXT_DARK,
-        )
-        sy -= 16
 
-    doc.cursor_y -= scope_box_h + 20
+    doc.cursor_y -= 15
+    for slabel, lines in scope_rows:
+        doc.ensure_space(16)
+        doc.text(
+            doc.margin_x + 12, doc.cursor_y, f"{slabel}:",
+            font="Helvetica-Bold", size=8.5, color=COLOR_SECONDARY,
+        )
+        for value_line in lines:
+            doc.ensure_space(16)
+            doc.text(
+                doc.margin_x + 150, doc.cursor_y, value_line,
+                size=8.5, color=COLOR_TEXT_DARK,
+            )
+            doc.cursor_y -= 12
+        doc.cursor_y -= 4
+
+    doc.cursor_y -= 25
 
     # =========================================================================
     # 3. DETAILED FINDINGS
@@ -1346,28 +1370,24 @@ def generate_pdf_report(
 
             # Finding Header Line: "Threat #1: Title"
             header_title = f"{t('field_threat_number', language, index=idx)}: {finding.title}"
-            doc.text(
-                doc.margin_x,
-                doc.cursor_y,
-                header_title,
-                font="Helvetica-Bold",
-                size=12,
-                color=COLOR_PRIMARY,
-            )
-
-            # Priority Badge on right
+            header_y = doc.cursor_y
+            # Reserve the right column for the badge on the opening line.
             badge_label = t(f"priority_{finding.triage_priority.lower()}", language)
             doc.badge(
                 doc.margin_x + doc.content_width - 120,
-                doc.cursor_y + 1,
+                header_y + 1,
                 badge_label,
                 bg_color=badge_config[0],
                 text_color=badge_config[1],
                 border_color=badge_config[2],
                 font_size=8,
             )
+            doc.draw_text_block(
+                doc.margin_x, header_y, header_title, doc.content_width - 130,
+                font="Helvetica-Bold", size=12, line_height=16, color=COLOR_PRIMARY,
+            )
 
-            doc.cursor_y -= 18
+            doc.cursor_y -= 2
 
             # Sub-bar: Status and Location
             loc_label = finding.file_path or finding.target
@@ -1383,15 +1403,11 @@ def generate_pdf_report(
                 f"{t('field_status', language)}: {status_text}  |  "
                 f"{t('field_location', language)}: {loc_label}"
             )
-            doc.text(
-                doc.margin_x,
-                doc.cursor_y,
-                sub_bar,
-                font="Helvetica",
-                size=8.5,
-                color=COLOR_TEXT_MUTED,
+            doc.draw_text_block(
+                doc.margin_x, doc.cursor_y, sub_bar, doc.content_width,
+                size=8.5, line_height=12, color=COLOR_TEXT_MUTED,
             )
-            doc.cursor_y -= 14
+            doc.cursor_y -= 2
 
             # Section: What was detected?
             doc.ensure_space(45)
@@ -1404,7 +1420,7 @@ def generate_pdf_report(
                 color=COLOR_SECONDARY,
             )
             doc.cursor_y -= 12
-            h1 = doc.draw_text_block(
+            doc.draw_text_block(
                 doc.margin_x,
                 doc.cursor_y,
                 finding.what_was_detected,
@@ -1414,7 +1430,7 @@ def generate_pdf_report(
                 line_height=12,
                 color=COLOR_TEXT_DARK,
             )
-            doc.cursor_y -= h1 + 8
+            doc.cursor_y -= 8
 
             # Section: Why is it dangerous?
             doc.ensure_space(60)
@@ -1428,7 +1444,7 @@ def generate_pdf_report(
             )
             doc.cursor_y -= 12
             mech_text = f"{finding.mechanism} {finding.consequences}"
-            h2 = doc.draw_text_block(
+            doc.draw_text_block(
                 doc.margin_x,
                 doc.cursor_y,
                 mech_text,
@@ -1438,7 +1454,7 @@ def generate_pdf_report(
                 line_height=12,
                 color=COLOR_TEXT_DARK,
             )
-            doc.cursor_y -= h2 + 8
+            doc.cursor_y -= 8
 
             # Section: Source Code Snippet
             doc.ensure_space(80)
@@ -1467,10 +1483,10 @@ def generate_pdf_report(
                          if pl else
                          "Current local context; not verified against the scan snapshot.")
                 doc.ensure_space(110)
-                h_context = doc.draw_text_block(
+                doc.draw_text_block(
                     doc.margin_x, doc.cursor_y, label, doc.content_width,
                     size=8, line_height=11, color=COLOR_TEXT_MUTED)
-                doc.cursor_y -= h_context + 8
+                doc.cursor_y -= 8
                 box_lines = len(snippet.lines)
                 box_h = (box_lines * 14.0) + 12.0
                 doc.rect(
@@ -1535,7 +1551,15 @@ def generate_pdf_report(
                         else f'<script src="..."></script> (line {finding.line_number})'
                     )
 
-                box_h = 42.0
+                tag_x = doc.margin_x + 65
+                tag_lines = doc.wrap_text(
+                    tag_preview, doc.content_width - 77, font="Courier-Bold", size=8,
+                )
+                # Bound only the highlighted preview; the evidence above is complete.
+                if len(tag_lines) > 6:
+                    tag_lines = [*tag_lines[:5], "…"]
+                box_h = 42.0 + (len(tag_lines) - 1) * 12
+                doc.ensure_space(box_h + 18)
                 doc.rect(
                     doc.margin_x,
                     doc.cursor_y - box_h + 10,
@@ -1546,9 +1570,9 @@ def generate_pdf_report(
                 )
                 doc.rect(
                     doc.margin_x + 1,
-                    doc.cursor_y - 12,
+                    doc.cursor_y - 12 - (len(tag_lines) - 1) * 12,
                     doc.content_width - 2,
-                    15.0,
+                    15.0 + (len(tag_lines) - 1) * 12,
                     fill=(0.99, 0.95, 0.88),
                 )
                 doc.text(
@@ -1559,17 +1583,14 @@ def generate_pdf_report(
                     size=8,
                     color=(0.7, 0.2, 0.1),
                 )
-                doc.text(
-                    doc.margin_x + 65,
-                    doc.cursor_y - 1,
-                    tag_preview,
-                    font="Courier-Bold",
-                    size=8,
-                    color=(0.6, 0.1, 0.1),
-                )
+                for index, tag_line in enumerate(tag_lines):
+                    doc.text(
+                        tag_x, doc.cursor_y - 1 - index * 12, tag_line,
+                        font="Courier-Bold", size=8, color=(0.6, 0.1, 0.1),
+                    )
                 doc.text(
                     doc.margin_x + 8,
-                    doc.cursor_y - 18,
+                    doc.cursor_y - 18 - (len(tag_lines) - 1) * 12,
                     (
                         "Źródło: Pobrana odpowiedź HTTPS (GET 200)  |  "
                         "Brak atrybutu integrity (Subresource Integrity)"
@@ -1616,7 +1637,7 @@ def generate_pdf_report(
                     "from untrusted external sources and is strictly validated."
                 )
             )
-            h_check = doc.draw_text_block(
+            doc.draw_text_block(
                 doc.margin_x,
                 doc.cursor_y,
                 verify_msg,
@@ -1626,7 +1647,7 @@ def generate_pdf_report(
                 line_height=12,
                 color=COLOR_TEXT_DARK,
             )
-            doc.cursor_y -= h_check + 8
+            doc.cursor_y -= 8
 
             # Section: How to fix?
             doc.ensure_space(55)
@@ -1639,7 +1660,7 @@ def generate_pdf_report(
                 color=COLOR_SECONDARY,
             )
             doc.cursor_y -= 12
-            h3 = doc.draw_text_block(
+            doc.draw_text_block(
                 doc.margin_x,
                 doc.cursor_y,
                 finding.recommendation,
@@ -1649,7 +1670,7 @@ def generate_pdf_report(
                 line_height=12,
                 color=COLOR_TEXT_DARK,
             )
-            doc.cursor_y -= h3 + 8
+            doc.cursor_y -= 8
 
             # Code example if provided
             if finding.code_example:
@@ -1683,7 +1704,7 @@ def generate_pdf_report(
                 color=COLOR_SECONDARY,
             )
             doc.cursor_y -= 12
-            h4 = doc.draw_text_block(
+            doc.draw_text_block(
                 doc.margin_x,
                 doc.cursor_y,
                 finding.verification_steps,
@@ -1693,7 +1714,7 @@ def generate_pdf_report(
                 line_height=12,
                 color=COLOR_TEXT_DARK,
             )
-            doc.cursor_y -= h4 + 8
+            doc.cursor_y -= 8
 
             # Section: Analysis Limitations
             doc.ensure_space(35)
@@ -1706,7 +1727,7 @@ def generate_pdf_report(
                 color=COLOR_TEXT_MUTED,
             )
             doc.cursor_y -= 11
-            h5 = doc.draw_text_block(
+            doc.draw_text_block(
                 doc.margin_x,
                 doc.cursor_y,
                 finding.analysis_limitations,
@@ -1716,7 +1737,7 @@ def generate_pdf_report(
                 line_height=11,
                 color=COLOR_TEXT_MUTED,
             )
-            doc.cursor_y -= h5 + 8
+            doc.cursor_y -= 8
 
             # AI observation block if tied to this finding
             if finding.id in ai_obs_map:
@@ -1799,7 +1820,7 @@ def generate_pdf_report(
             color=COLOR_TEXT_DARK,
         )
         doc.cursor_y -= 12
-        h_sum = doc.draw_text_block(
+        doc.draw_text_block(
             doc.margin_x,
             doc.cursor_y,
             ai_summary,
@@ -1809,7 +1830,7 @@ def generate_pdf_report(
             line_height=13,
             color=COLOR_TEXT_DARK,
         )
-        doc.cursor_y -= h_sum + 14
+        doc.cursor_y -= 14
 
         if ai_uncertainty:
             doc.text(
@@ -1821,7 +1842,7 @@ def generate_pdf_report(
                 color=COLOR_TEXT_MUTED,
             )
             doc.cursor_y -= 12
-            h_unc = doc.draw_text_block(
+            doc.draw_text_block(
                 doc.margin_x,
                 doc.cursor_y,
                 ai_uncertainty,
@@ -1831,7 +1852,7 @@ def generate_pdf_report(
                 line_height=12,
                 color=COLOR_TEXT_MUTED,
             )
-            doc.cursor_y -= h_unc + 14
+            doc.cursor_y -= 14
 
     # =========================================================================
     # 4. LIMITATIONS & NOT CHECKED (CATEGORIZED & HUMAN-FACING)
@@ -1888,7 +1909,7 @@ def generate_pdf_report(
             doc.cursor_y -= 14
 
             # Category Body text (wrapped)
-            h_cat = doc.draw_text_block(
+            doc.draw_text_block(
                 doc.margin_x + 12,
                 doc.cursor_y,
                 desc,
@@ -1898,7 +1919,7 @@ def generate_pdf_report(
                 line_height=12,
                 color=COLOR_TEXT_DARK,
             )
-            doc.cursor_y -= h_cat + 12
+            doc.cursor_y -= 12
 
         # Technical JSON hint
         doc.ensure_space(30)
@@ -2122,7 +2143,7 @@ def generate_pdf_report(
             size=9,
             color=COLOR_PRIMARY,
         )
-        h_step = doc.draw_text_block(
+        doc.draw_text_block(
             doc.margin_x + 24,
             doc.cursor_y,
             step_txt,
@@ -2132,14 +2153,16 @@ def generate_pdf_report(
             line_height=12,
             color=COLOR_TEXT_DARK,
         )
-        doc.cursor_y -= h_step + 10
+        doc.cursor_y -= 10
+
+    running_title = f"{t('app_title', language)} — {t('report_title', language)}: {display_project}"
 
     def header_callback(page_num: int, total_pages: int, c: PDFDocument) -> None:
         if page_num > 1:
             c.text(
                 c.margin_x,
                 c.height - 28,
-                f"{t('app_title', language)} — {t('report_title', language)}: {display_project}",
+                _fit_label(running_title, c.content_width, "Helvetica", 8),
                 font="Helvetica",
                 size=8,
                 color=COLOR_TEXT_MUTED,
