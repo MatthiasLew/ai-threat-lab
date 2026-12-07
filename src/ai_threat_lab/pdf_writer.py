@@ -193,11 +193,20 @@ def char_width(char: str, font: str, size: float) -> float:
         return 0.35 * size
     if char in _HELVETICA_NARROW:
         return 0.28 * size
+    # Use conservative widths across Helvetica, Bold and Oblique.
+    if char == "@":
+        return 1.015 * size
+    if char == "W":
+        return 0.944 * size
+    if char == "m":
+        return 0.889 * size
     if char in _HELVETICA_WIDE:
         return 0.85 * size
+    if char in "GOQÓ":
+        return 0.778 * size
     if char.isupper():
-        return 0.66 * size
-    return 0.52 * size
+        return 0.723 * size
+    return 0.56 * size
 
 
 def string_width(text: str, font: str, size: float) -> float:

@@ -4,6 +4,7 @@ not_checked parsing, partial audit credibility, and scan scope limits.
 
 from __future__ import annotations
 
+from itertools import combinations
 from pathlib import Path
 
 import pytest
@@ -16,13 +17,16 @@ try:
 except ImportError:
     HAS_PYSIDE6 = False
 
+from ai_threat_lab.assessment import AssessmentFinding, AssessmentResult
+from ai_threat_lab.gui_api import create_audit_options, export_audit_report, run_audit
 from ai_threat_lab.local_inventory import local_inventory
 from ai_threat_lab.pdf_report import (
     extract_project_identity,
     generate_pdf_report,
     parse_not_checked_items,
 )
-from ai_threat_lab.pdf_writer import PDFDocument, string_width
+from ai_threat_lab.pdf_writer import PAGE_HEIGHT, PAGE_WIDTH, PDFDocument, string_width
+from ai_threat_lab.scan_engine import ScanService
 
 
 def test_pdf_writer_unicode_special_chars_no_question_marks(tmp_path: Path) -> None:
@@ -233,7 +237,7 @@ def test_partial_audit_with_zero_findings_warning_in_pdf(tmp_path: Path) -> None
         assert "CZĘŚCIOWY" in full_text
         assert "LIMIT" in full_text
         assert "wyłącznie zbadanego fragmentu kodu" in full_text
-        assert "nie stanowi gwarancji bezpieczeństwa" in full_text
+        assert "nie stanowi gwarancji bezpieczeństwa" in " ".join(full_text.split())
         assert "{'source':" not in full_text
 
 
@@ -328,3 +332,160 @@ def test_local_inventory_multi_technology_secret_detection(tmp_path: Path) -> No
     assert any("deploy.sh" in e and "credential pattern" in e for e in finding_evidences)
     assert any("lib.rs" in e and "credential pattern" in e for e in finding_evidences)
     assert any("main.go" in e and "credential pattern" in e for e in finding_evidences)
+
+
+@pytest.mark.skipif(not HAS_PYSIDE6, reason="PySide6 QtPdf required to measure page layout")
+def test_saved_pdf_long_url_and_polish_text_stay_in_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    url = "https://example.invalid/" + "W" * 240 + "-KONIEC-URL"
+    phrase = "Zażółć gęślą jaźń. To syntetyczny opis obserwacji."
+    prose = (phrase + " ") * 110 + "KONIEC-OPISU"
+    findings = (
+        AssessmentFinding(
+            "html_external_script_without_integrity", "candidate",
+            f'HTML line 17: <script src="{url}"></script>', prose,
+        ),
+        AssessmentFinding("fixture_note", "candidate", "Druga obserwacja.", "KONIEC-USTALEN"),
+    )
+
+    def unexpected_network(*args, **kwargs):
+        pytest.fail("Synthetic PDF fixture must stay offline")
+
+    monkeypatch.setattr("socket.create_connection", unexpected_network)
+    monkeypatch.setattr("socket.socket.connect", unexpected_network)
+    opts = create_audit_options(
+        url, network=True, allowed_hosts=("example.invalid",), language="pl"
+    )
+    saved = tmp_path / "saved"
+    run_audit(
+        opts,
+        output_dir=saved,
+        language="pl",
+        service=ScanService(lambda _: AssessmentResult(
+            url, "website", "partial", findings, ("Przykładowe ograniczenie.",),
+        )),
+    )
+    out = tmp_path / "layout.pdf"
+    export_audit_report(saved, out, format="pdf", language="pl")
+
+    qdoc = QPdfDocument()
+    assert qdoc.load(str(out)) == QPdfDocument.Error.None_
+    pages = [qdoc.getAllText(index) for index in range(qdoc.pageCount())]
+    assert len(pages) >= 3
+    assert sum("Zażółć" in page.text() for page in pages) >= 2
+    text = "\n".join(page.text() for page in pages)
+    assert " ".join(text.split()).count(phrase) == 110
+    assert "KONIEC-OPISU" in text
+    assert "KONIEC-USTALEN" in text
+    assert url in "".join(text.split())
+    for index, page in enumerate(pages, 1):
+        bounds = [polygon.boundingRect() for polygon in page.bounds()]
+        outside = [
+            (rect.left(), rect.top(), rect.right(), rect.bottom())
+            for rect in bounds
+            if rect.left() < 44 or rect.top() < 17
+            or rect.right() > PAGE_WIDTH - 44 or rect.bottom() > PAGE_HEIGHT - 17
+        ]
+        assert not outside, (index, outside)
+        overlaps = [
+            (first, second)
+            for first, second in combinations(bounds, 2)
+            if (shared := first.intersected(second)).width() > 2 and shared.height() > 2
+        ]
+        assert not overlaps, (index, overlaps)
+
+
+@pytest.fixture
+def positioned_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[int, float, float, str, str, float]]:
+    lines = []
+    draw_text = PDFDocument.text
+
+    def record(doc, x, y, value, font="Helvetica", size=10.0, color=(0.0, 0.0, 0.0)):
+        lines.append((doc.current_page.page_number, x, y, value, font, size))
+        draw_text(doc, x, y, value, font=font, size=size, color=color)
+
+    monkeypatch.setattr(PDFDocument, "text", record)
+    return lines
+
+
+def test_pdf_scope_keeps_full_local_path_across_pages(positioned_lines) -> None:
+    target = "/synthetic/" + ("dlugi-katalog-" * 3 + "/") * 155 + "KONIEC-SCIEZKI"
+    scope = {"target": target, "target_kind": "local_project"}
+    raw = generate_pdf_report(
+        {"status": "completed", "findings": []}, language="pl", scope=scope,
+    )
+
+    assert raw.startswith(b"%PDF-1.4")
+    cover_path, = [item for item in positioned_lines if item[3].startswith("Lokalizacja: ")]
+    assert cover_path[0] == 1
+    assert cover_path[3].endswith("…")
+    assert target.startswith(cover_path[3].removeprefix("Lokalizacja: ").removesuffix("…"))
+    scope_start, = [
+        index for index, line in enumerate(positioned_lines)
+        if line[3] == "Adres celu:" and line[0] > 1
+    ]
+    scope_lines = []
+    for line in positioned_lines[scope_start + 1:]:
+        _, x, y, value, font, size = line
+        if x != 195:
+            break
+        scope_lines.append(line)
+        assert 45 <= y <= PAGE_HEIGHT - 45
+        assert x + string_width(value, font, size) <= PAGE_WIDTH - 45
+        if value.endswith("KONIEC-SCIEZKI"):
+            break
+
+    assert "".join(line[3] for line in scope_lines) == target
+    assert len({line[0] for line in scope_lines}) >= 2
+    for previous, following in zip(scope_lines, scope_lines[1:], strict=False):
+        if previous[0] == following[0]:
+            assert previous[2] - following[2] == pytest.approx(12)
+        else:
+            assert following[0] == previous[0] + 1
+            assert following[2] == pytest.approx(PAGE_HEIGHT - 45)
+
+
+@pytest.mark.parametrize("length", [0, 130, 1024], ids=["fallback", "wrap", "truncate"])
+def test_pdf_website_preview_keeps_report_evidence(positioned_lines, length: int) -> None:
+    url = "https://example.invalid/" + "W" * length + "-KONIEC-ADRESU"
+    evidence = (
+        f'HTML line 17: <script src="{url}"></script>'
+        if length
+        else f"HTML line 17: {url}"
+    )
+    report = {
+        "target": "https://example.invalid/",
+        "status": "partial",
+        "findings": [{
+            "check": "html_external_script_without_integrity",
+            "status": "candidate",
+            "evidence": evidence,
+            "recommendation": "Zalecenie po przykładzie.",
+        }],
+    }
+
+    generate_pdf_report(report, language="pl")
+
+    preview = [line for line in positioned_lines if line[1] == 110 and line[4] == "Courier-Bold"]
+    preview_text = "".join(line[3].replace(" ", "") for line in preview)
+    assert len({line[0] for line in preview}) == 1
+    if not length:
+        assert len(preview) == 1
+        assert 'src="..."' in preview_text
+    elif length == 130:
+        assert 1 < len(preview) < 6
+        assert url in preview_text
+    else:
+        assert len(preview) == 6
+        assert preview[-1][3] == "…"
+    assert all(
+        first[2] - second[2] == pytest.approx(12)
+        for first, second in zip(preview, preview[1:], strict=False)
+    )
+    evidence = "".join(line[3].replace(" ", "") for line in positioned_lines
+                       if line[4] == "Helvetica")
+    assert url in evidence
