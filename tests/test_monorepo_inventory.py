@@ -437,9 +437,13 @@ def test_recursive_parse_failure_preserves_source_report_and_redacts_raw(tmp_pat
     summary = ScanService(assessor).run(
         ScanOptions(str(root), recursive_dependencies=True), tmp_path / "run"
     )
-    assert summary["failed_modules"] == ["dependency_inventory"]
+    assert summary["failed_modules"] == []
     assert summary["unique_findings"] == 1
-    assert "SECRET" not in json.dumps(read_bundle(tmp_path / "run"))
+    bundle = read_bundle(tmp_path / "run")
+    documents = bundle["documents"]
+    assert documents["dependency-inventory.json"]["packages"] == []
+    assert documents["modules.json"]["dependency_inventory"]["status"] == "partial"
+    assert "SECRET" not in json.dumps(bundle)
 
 
 def test_missing_recursive_field_rejected_in_current_bundle(tmp_path):

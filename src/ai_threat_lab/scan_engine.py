@@ -313,6 +313,11 @@ class ScanService:
                     if options.recursive_dependencies
                     else "Root-directory supported manifests and exact versions only.",
                 }
+                if collected.rejected_manifests:
+                    modules["dependency_inventory"] = {
+                        "status": "partial",
+                        "notice": "Invalid manifests were not checked; valid inventory retained.",
+                    }
             except ScanCancelled:
                 raise
             except Exception:

@@ -100,6 +100,7 @@ class Inventory:
     target: str
     packages: tuple[Dependency, ...]
     not_checked: tuple[str, ...]
+    rejected_manifests: int = 0
 
     def document(self):
         return {
@@ -150,10 +151,27 @@ def inventory(path: Path, *, recursive=False) -> Inventory:
         if recursive
         else "Root-only dependency inventory; subdirectories were not searched."
     )
-    return inventory_sources(str(path), sources, not_checked=skipped, allow_paths=recursive)
+    return inventory_sources(
+        str(path),
+        sources,
+        not_checked=skipped,
+        allow_paths=recursive,
+        tolerate_invalid=recursive,
+    )
 
 
-def inventory_sources(target, sources, *, not_checked=(), allow_paths=False) -> Inventory:
+class _PackageLimit(ValidationError):
+    pass
+
+
+def inventory_sources(
+    target,
+    sources,
+    *,
+    not_checked=(),
+    allow_paths=False,
+    tolerate_invalid=False,
+) -> Inventory:
     """Parse bounded manifest bytes; relative origins are labels, never opened as paths."""
     if not isinstance(target, str) or not target:
         raise ValidationError("Dependency inventory requires a target")
@@ -191,6 +209,7 @@ def inventory_sources(target, sources, *, not_checked=(), allow_paths=False) -> 
 
     missing.extend(not_checked)
     skipped_notes = 0
+    rejected_manifests = 0
 
     def note(message):
         nonlocal skipped_notes
@@ -211,13 +230,16 @@ def inventory_sources(target, sources, *, not_checked=(), allow_paths=False) -> 
         key = ecosystem, name, version
         packages.setdefault(key, set()).add(origin)
         if len(packages) > MAX_PACKAGES:
-            raise ValidationError(
+            raise _PackageLimit(
                 "Dependency limit exceeded; narrow the scope to at most 500 packages"
             )
 
     for origin, raw in sources:
         collector_checkpoint()
         basename = PurePosixPath(origin).name
+        if tolerate_invalid:
+            prior_packages = {key: origins.copy() for key, origins in packages.items()}
+            prior_notes, prior_skipped = len(missing), skipped_notes
         try:
             source = raw.decode("utf-8-sig")
             if basename in ("composer.lock", "packages.lock.json"):
@@ -316,10 +338,19 @@ def inventory_sources(target, sources, *, not_checked=(), allow_paths=False) -> 
                     "Unsupported manifest; use requirements*.txt, package-lock.json, "
                     "uv.lock, poetry.lock, Cargo.lock, go.sum, composer.lock or packages.lock.json"
                 )
-        except ValidationError as exc:
-            raise ValidationError(f"Invalid dependency manifest: {origin}; {exc}") from None
-        except (ValueError, UnicodeError, TypeError, AttributeError, RecursionError):
-            raise ValidationError(f"Invalid or unsupported dependency manifest: {origin}") from None
+        except (ValueError, UnicodeError, TypeError, AttributeError, RecursionError) as exc:
+            if not tolerate_invalid or isinstance(exc, _PackageLimit):
+                if isinstance(exc, ValidationError):
+                    raise ValidationError(f"Invalid dependency manifest: {origin}; {exc}") from None
+                raise ValidationError(
+                    f"Invalid or unsupported dependency manifest: {origin}"
+                ) from None
+            # A rejected manifest must not leak entries or notices parsed before its error.
+            packages = prior_packages
+            del missing[prior_notes:]
+            skipped_notes = prior_skipped
+            rejected_manifests += 1
+            note(f"{origin}: invalid or unsupported manifest; entries not checked.")
     if not sources:
         note("No supported regular manifests were parsed in the selected dependency scope.")
     if skipped_notes:
@@ -330,6 +361,7 @@ def inventory_sources(target, sources, *, not_checked=(), allow_paths=False) -> 
             Dependency(*key, tuple(sorted(origins))) for key, origins in sorted(packages.items())
         ),
         tuple(missing),
+        rejected_manifests,
     )
 
 

@@ -76,6 +76,49 @@ def test_inventory_error_preserves_source_and_redacts_exception(tmp_path):
     assert "dependency-inventory.json" not in bundle["documents"]
 
 
+@pytest.mark.parametrize("valid_neighbor", [True, False])
+def test_recursive_invalid_fixture_preserves_partial_status(tmp_path, valid_neighbor):
+    root = tmp_path / "project"
+    root.mkdir()
+    if valid_neighbor:
+        (root / "requirements.txt").write_text("real-package==1.2.3\n")
+    fixture = root / "tests" / "fixtures"
+    fixture.mkdir(parents=True)
+    (fixture / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "node_modules/partial-entry": {"version": "2.0.0"},
+                    "node_modules/broken": None,
+                },
+            }
+        )
+    )
+    result_dir = tmp_path / "result"
+    assert (
+        main(
+            [
+                "scan",
+                str(root),
+                "--recursive-dependencies",
+                "--output-dir",
+                str(result_dir),
+            ]
+        )
+        == 0
+    )
+    assert main(["scan-check", str(result_dir)]) == 0
+    documents = read_bundle(result_dir)["documents"]
+    assert documents["modules.json"]["dependency_inventory"]["status"] == "partial"
+    inventory = documents["dependency-inventory.json"]
+    expected = ["real-package"] if valid_neighbor else []
+    assert [package["name"] for package in inventory["packages"]] == expected
+    assert any(
+        "tests/fixtures/package-lock.json: invalid" in notice for notice in inventory["not_checked"]
+    )
+
+
 @pytest.mark.parametrize(
     "failure",
     [
