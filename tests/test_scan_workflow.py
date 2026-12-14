@@ -76,10 +76,12 @@ def test_inventory_error_preserves_source_and_redacts_exception(tmp_path):
     assert "dependency-inventory.json" not in bundle["documents"]
 
 
-def test_recursive_invalid_fixture_retains_valid_inventory(tmp_path):
+@pytest.mark.parametrize("valid_neighbor", [True, False])
+def test_recursive_invalid_fixture_preserves_partial_status(tmp_path, valid_neighbor):
     root = tmp_path / "project"
     root.mkdir()
-    (root / "requirements.txt").write_text("real-package==1.2.3\n")
+    if valid_neighbor:
+        (root / "requirements.txt").write_text("real-package==1.2.3\n")
     fixture = root / "tests" / "fixtures"
     fixture.mkdir(parents=True)
     (fixture / "package-lock.json").write_text(json.dumps({
@@ -97,7 +99,8 @@ def test_recursive_invalid_fixture_retains_valid_inventory(tmp_path):
     documents = read_bundle(result_dir)["documents"]
     assert documents["modules.json"]["dependency_inventory"]["status"] == "partial"
     inventory = documents["dependency-inventory.json"]
-    assert [package["name"] for package in inventory["packages"]] == ["real-package"]
+    expected = ["real-package"] if valid_neighbor else []
+    assert [package["name"] for package in inventory["packages"]] == expected
     assert any("tests/fixtures/package-lock.json: invalid" in notice
                for notice in inventory["not_checked"])
 
