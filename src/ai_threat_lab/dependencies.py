@@ -152,7 +152,10 @@ def inventory(path: Path, *, recursive=False) -> Inventory:
         else "Root-only dependency inventory; subdirectories were not searched."
     )
     return inventory_sources(
-        str(path), sources, not_checked=skipped, allow_paths=recursive,
+        str(path),
+        sources,
+        not_checked=skipped,
+        allow_paths=recursive,
         tolerate_invalid=recursive,
     )
 
@@ -162,7 +165,12 @@ class _PackageLimit(ValidationError):
 
 
 def inventory_sources(
-    target, sources, *, not_checked=(), allow_paths=False, tolerate_invalid=False,
+    target,
+    sources,
+    *,
+    not_checked=(),
+    allow_paths=False,
+    tolerate_invalid=False,
 ) -> Inventory:
     """Parse bounded manifest bytes; relative origins are labels, never opened as paths."""
     if not isinstance(target, str) or not target:
