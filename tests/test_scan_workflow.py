@@ -76,6 +76,32 @@ def test_inventory_error_preserves_source_and_redacts_exception(tmp_path):
     assert "dependency-inventory.json" not in bundle["documents"]
 
 
+def test_recursive_invalid_fixture_retains_valid_inventory(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "requirements.txt").write_text("real-package==1.2.3\n")
+    fixture = root / "tests" / "fixtures"
+    fixture.mkdir(parents=True)
+    (fixture / "package-lock.json").write_text(json.dumps({
+        "lockfileVersion": 3,
+        "packages": {
+            "node_modules/partial-entry": {"version": "2.0.0"},
+            "node_modules/broken": None,
+        },
+    }))
+    result_dir = tmp_path / "result"
+    assert main([
+        "scan", str(root), "--recursive-dependencies", "--output-dir", str(result_dir),
+    ]) == 0
+    assert main(["scan-check", str(result_dir)]) == 0
+    documents = read_bundle(result_dir)["documents"]
+    assert documents["modules.json"]["dependency_inventory"]["status"] == "partial"
+    inventory = documents["dependency-inventory.json"]
+    assert [package["name"] for package in inventory["packages"]] == ["real-package"]
+    assert any("tests/fixtures/package-lock.json: invalid" in notice
+               for notice in inventory["not_checked"])
+
+
 @pytest.mark.parametrize(
     "failure",
     [

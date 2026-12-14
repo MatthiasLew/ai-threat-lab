@@ -47,6 +47,10 @@ Exact host approval is mandatory before collection. Website targets require HTTP
 
 Add `--recursive-dependencies` for a local project directory or GitHub root URL. It discovers supported manifests in bounded subdirectories, preserves relative origins and deduplicates exact identities across subprojects. No network/model call is enabled by this flag. Root-only remains the default. Bounds, exclusions and partial-result behavior are documented in [MONOREPOS.md](MONOREPOS.md).
 
+In a recursive local scan, malformed or unsupported manifests are reported as
+unchecked without discarding valid neighboring inventories. The module is
+marked partial. Direct single-manifest checks remain strict.
+
 ## GitHub source and dependency snapshot
 
 ```bash
