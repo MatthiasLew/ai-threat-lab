@@ -6,6 +6,46 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  installed-cli-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m pip wheel --no-deps --wheel-dir dist .
+      - name: Check installed CLI without a provider
+        shell: python
+        run: |
+          import json, os, subprocess, sys
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          wheel, = Path("dist").glob("ai_threat_lab-*.whl")
+          with TemporaryDirectory(prefix="atl smoke ") as directory:
+              work = Path(directory)
+              subprocess.run([sys.executable, "-m", "venv", str(work / "venv")], check=True)
+              binary = work / "venv" / ("Scripts" if os.name == "nt" else "bin")
+              python = binary / ("python.exe" if os.name == "nt" else "python")
+              cli = binary / ("ai-threat-lab.exe" if os.name == "nt" else "ai-threat-lab")
+              subprocess.run(
+                  [python, "-m", "pip", "install", "--no-index", "--no-deps", wheel.resolve()],
+                  check=True, cwd=work,
+              )
+              env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}}
+              env["AI_THREAT_LAB_CONFIG_DIR"] = str(work / "config")
+              version = subprocess.check_output([cli, "--version"], env=env, cwd=work, text=True)
+              result = json.loads(subprocess.check_output(
+                  [cli, "setup-check"], env=env, cwd=work, text=True,
+              ))
+              installation = result["installation"]
+              assert installation["status"] == "ready", installation
+              assert installation["mode"] == "installed_distribution", installation
+              assert version.strip() == "AI Threat Lab " + installation["distribution_version"]
+              assert result["network_called"] is result["credentials_inspected"] is False
+              print(version.strip(), installation["status"], installation["mode"])
+
   desktop-offline-windows:
     runs-on: windows-latest
     timeout-minutes: 5
