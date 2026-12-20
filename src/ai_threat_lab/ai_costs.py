@@ -400,11 +400,16 @@ def compact_evidence(document: dict, maximum: int) -> str:
     for key in ("target_kind", "status"):
         if key in minimal:
             require_text(minimal[key], key)
+            minimal[key] = _AI_SECRET_REDACT_RE.sub("[REDACTED_SECRET]", minimal[key])
     if "not_checked" in minimal:
         if not isinstance(minimal["not_checked"], (list, tuple)):
             raise ValidationError("Assessment limitations must be an array of text")
         for value in minimal["not_checked"]:
             require_text(value, "assessment limitation")
+        minimal["not_checked"] = [
+            _AI_SECRET_REDACT_RE.sub("[REDACTED_SECRET]", value)
+            for value in minimal["not_checked"]
+        ]
     minimal["findings"] = []
     seen = set()
     for item in document["findings"]:
@@ -417,10 +422,7 @@ def compact_evidence(document: dict, maximum: int) -> str:
             raise ValidationError("Assessment findings need check/status/evidence/recommendation")
         for key, value in filtered.items():
             require_text(value, "assessment finding " + key)
-        if _AI_SECRET_REDACT_RE.search(filtered["evidence"]):
-            filtered["evidence"] = _AI_SECRET_REDACT_RE.sub(
-                "[REDACTED_SECRET]", filtered["evidence"]
-            )
+            filtered[key] = _AI_SECRET_REDACT_RE.sub("[REDACTED_SECRET]", value)
         if "evidence_id" in item:
             identifier = item["evidence_id"]
             if (
