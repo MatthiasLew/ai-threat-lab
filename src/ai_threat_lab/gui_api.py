@@ -11,6 +11,7 @@ AI interpretations without rewriting the audit engine.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 
@@ -187,10 +188,10 @@ def plan_audit(
 
 
 def get_scan_profiles() -> dict:
-    """Return dictionary of available scan profiles and their limits."""
+    """Return an independent copy of the scan profiles and their limits."""
     from .scan_engine import SCAN_PROFILES
 
-    return dict(SCAN_PROFILES)
+    return deepcopy(SCAN_PROFILES)
 
 
 def get_scan_profile(name: str) -> dict:
