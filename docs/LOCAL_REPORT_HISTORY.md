@@ -62,3 +62,38 @@ An invalid catalog does not delete or repair history. Inspect individual entries
 ## Acceptance evidence
 
 Seven pre-fix regressions cover rehashed HTML, typed counts, scope/kind/dependency mismatches, false comparison counts, cleanup replacement loss and HTML summary escaping. History/export tests cover deleted source targets, single/batch/comparison provenance, invalid entries, limits, read accounting, escaping, links, special files and output failures. The synthetic demo and clean installed wheel exercise catalog/export without source access. See [REPORTS_OFFLINE_ACCEPTANCE.md](REPORTS_OFFLINE_ACCEPTANCE.md).
+
+## Separate human review notes
+
+A note is a human claim about one saved observation, not evidence that a
+vulnerability is confirmed, resolved, or accepted. The original bundle, count,
+priority, limitations and standard report export remain unchanged.
+
+In the desktop Results page select a finding and open **Notatka recenzenta…**.
+Select **Do sprawdzenia** (`to_check`) or **Przejrzane** (`reviewed`), enter a
+nonempty reason, and save a new JSON file outside all saved run directories.
+Reopen an existing note from that dialog to see its recorded status and reason.
+A missing/unloaded note has unknown review status. To revise one, save a new
+file; earlier files are never replaced. Export a separate PDF only after
+saving or opening a valid JSON note. Ordinary PDF and AI explanation exports
+do not include review notes.
+
+The CLI supports the same workflow with explicit paths. Obtain a finding ID
+from the verified report JSON, write the reason in a local UTF-8 text file
+(up to 2000 characters), then:
+
+```text
+ai-threat-lab review-note SAVED_RUN --finding FINDING_ID --status to_check --reason-file reason.txt --output note.json
+ai-threat-lab review-note SAVED_RUN --note note.json
+ai-threat-lab review-note SAVED_RUN --note note.json --pdf-output note.pdf
+```
+
+Both single and batch saved directories are supported. Standalone bare reports
+are not accepted. Each operation verifies the source bundle and compares the
+marker, report and exact observation digests. Even an identical finding in a
+different run requires a new review. The binding is a consistency check, not
+a signature, authenticated reviewer identity, or immutable storage guarantee.
+Stored timestamps and human text are claims. Reads are not atomic snapshots.
+No source target is reopened and no provider is contacted. Notes may contain
+private text; share the separate JSON/PDF only deliberately. The PDF uses the
+existing report font's character repertoire; the JSON retains full UTF-8.

@@ -22,6 +22,8 @@
 
 ## 0.41.4 — unreleased
 
+- Add separate local human-review notes bound to verified saved runs and exact findings, with desktop and CLI JSON/PDF workflows. Notes never alter findings or enter AI evidence.
+
 - Add test-only Linux and Windows confinement probes, offline approval and pinned CPython diagnostics. Production scanner execution remains blocked.
 - Share the pinned reference wheel download across CI jobs and cancel superseded branch and pull-request runs.
 

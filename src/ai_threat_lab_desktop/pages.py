@@ -472,6 +472,9 @@ class ResultsPage(QWidget):
         details_layout.addWidget(self.detail_title)
         details_layout.addWidget(self.detail_meta)
         details_layout.addWidget(self.details, 1)
+        self.review_note = button("Notatka recenzenta…")
+        details_layout.addWidget(self.review_note)
+        self.review_note.setEnabled(False)
         split.addWidget(self.table)
         split.addWidget(details)
         split.setChildrenCollapsible(False)
@@ -535,8 +538,15 @@ class ResultsPage(QWidget):
             self.table.selectRow(0)
         self.update_detail()
 
+    def selected_finding(self) -> dict | None:
+        rows = self.table.selectionModel().selectedRows()
+        if rows and rows[0].row() < len(self.visible_findings):
+            return self.visible_findings[rows[0].row()]
+        return None
+
     def update_detail(self) -> None:
         rows = self.table.selectionModel().selectedRows()
+        self.review_note.setEnabled(self.selected_finding() is not None)
         if not rows or rows[0].row() >= len(self.visible_findings):
             if self.findings:
                 title = "Brak wyników filtra"

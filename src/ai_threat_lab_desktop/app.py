@@ -36,7 +36,9 @@ from ai_threat_lab.gui_api import (
 )
 from ai_threat_lab.i18n import get_default_reports_dir
 from ai_threat_lab.interactive_menu import validate_output_directory
+from ai_threat_lab.models import ValidationError
 from ai_threat_lab.path_utils import clean_user_path, get_unique_audit_directory
+from ai_threat_lab.review_notes import canonical_digest, review_binding
 from ai_threat_lab.scan_bundle import compare_bundles, read_bundle
 
 from .explanation_diagnostics import ExplanationDiagnostics, ExplanationFailure
@@ -53,6 +55,7 @@ from .report_explanation import (
     PreparedExplanation,
     prepare_explanation,
 )
+from .review_notes_dialog import ReviewNoteDialog
 from .targets import (
     TARGET_TYPES,
     AuditFieldError,
@@ -223,6 +226,7 @@ class MainWindow(QMainWindow):
         audit.start.clicked.connect(self.start_audit)
         audit.cancel.clicked.connect(self.cancel_audit)
         self.results.export.clicked.connect(self.export_report)
+        self.results.review_note.clicked.connect(self.open_review_note)
         self.results.explain.clicked.connect(self.explain_report)
         self.results.explanation_settings.clicked.connect(
             lambda: configure_explanation(self, editing=True)
@@ -350,7 +354,7 @@ class MainWindow(QMainWindow):
             self.audit.recursive, self.audit.osv, self.audit.osv_pages, self.audit.osv_cache,
             self.audit.baseline, self.audit.browse_baseline, self.audit.browse_osv_cache,
             self.results.export, self.results.explain, self.results.limitations,
-            self.results.explanation_settings,
+            self.results.explanation_settings, self.results.review_note,
             self.history.choose, self.history.refresh, self.history.table,
         ):
             widget.setEnabled(not busy)
@@ -359,6 +363,7 @@ class MainWindow(QMainWindow):
             self.history.compare.setEnabled(False)
         else:
             self.history.update_actions()
+            self.results.review_note.setEnabled(self.results.selected_finding() is not None)
 
     def finish(self) -> None:
         task = self.task
@@ -686,6 +691,32 @@ class MainWindow(QMainWindow):
         else:
             facts = ExplanationDiagnostics(stage="", request="unknown", reservation=None)
         show_explanation_failure(self, facts)
+
+    def open_review_note(self) -> None:
+        run = self.results.run_dir
+        finding = self.results.selected_finding()
+        if run is None or finding is None or self.loaded_results is None:
+            return
+        if self.loaded_results["origin"] not in ("verified_scan", "verified_batch"):
+            self.message_dialog(
+                "Notatka niedostępna", "Otwórz zweryfikowany zapis audytu.", "error",
+            )
+            return
+        expected = canonical_digest(self.loaded_results["report"])
+        identifier = finding["id"]
+        expected_manifest = self.loaded_results.get("manifest")
+
+        def verify(_):
+            binding = review_binding(run, identifier, expected_manifest=expected_manifest)
+            if binding["report_sha256"] != expected:
+                raise ValidationError("Raport się zmienił; otwórz go ponownie.")
+            return binding
+
+        self.begin(
+            "Sprawdzanie zapisanego ustalenia…", verify,
+            lambda binding: ReviewNoteDialog(self, run, identifier, binding).exec(),
+            self.show_error,
+        )
 
     def export_report(self) -> None:
         run_dir = self.results.run_dir

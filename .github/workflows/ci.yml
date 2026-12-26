@@ -61,6 +61,7 @@ jobs:
       - run: python -c "from PySide6.QtWidgets import QApplication; app = QApplication([])"
       - run: python -m pytest -q tests/test_desktop_tools_offline.py
       - run: python -m pytest -q tests/test_desktop_audit.py -k offline_test_eml
+      - run: python -m pytest -q tests/test_review_notes.py -k "desktop_note_dialog or main_window_opens_review"
 
   verify:
     needs: cpython-reference

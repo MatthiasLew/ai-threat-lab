@@ -32,6 +32,7 @@ COMMANDS = {
     "batch-check",
     "history-list",
     "report-export",
+    "review-note",
 }
 
 
@@ -58,6 +59,15 @@ def add_commands(commands):
         default=None,
         help="Optional AI review JSON file to attach to PDF report",
     )
+
+    note = commands.add_parser("review-note", help="Record or read separate human review notes")
+    note.add_argument("run", type=Path)
+    note.add_argument("--finding")
+    note.add_argument("--status", choices=("to_check", "reviewed"))
+    note.add_argument("--reason-file", type=Path)
+    note.add_argument("--output", type=Path)
+    note.add_argument("--note", type=Path)
+    note.add_argument("--pdf-output", type=Path)
 
     batch = commands.add_parser("scan-batch", help="Scan 1..10 distinct local targets offline")
     batch.add_argument("targets", nargs="+")
@@ -146,6 +156,35 @@ def advisory_lookup(collected, options):
 
 def run_command(args):
     code = 0
+    if args.command == "review-note":
+        from .report_io import read_regular
+        from .review_notes import MAX_NOTE_BYTES, create_note, export_note_pdf, read_note
+
+        if args.note is not None:
+            if any(
+                value is not None
+                for value in (args.finding, args.status, args.reason_file, args.output)
+            ):
+                raise ValidationError("Choose creation or reading an existing note")
+            if args.pdf_output is not None:
+                export_note_pdf(args.run, args.note, args.pdf_output)
+                print(f"Review note saved: {args.pdf_output}")
+            else:
+                print(write_document(read_note(args.run, args.note)), end="")
+        else:
+            if (
+                not all((args.finding, args.status, args.reason_file, args.output))
+                or args.pdf_output is not None
+            ):
+                raise ValidationError("Creation requires finding, status, reason file and output")
+            try:
+                reason = read_regular(args.reason_file, MAX_NOTE_BYTES).decode("utf-8")
+                reason = reason.replace("\r\n", "\n")
+            except UnicodeError:
+                raise ValidationError("Review reason requires UTF-8 text") from None
+            create_note(args.run, args.finding, args.status, reason, args.output)
+            print(f"Review note saved: {args.output}")
+        return 0
     if args.command == "report-export":
         if args.format == "pdf":
             from .gui_api import export_audit_report

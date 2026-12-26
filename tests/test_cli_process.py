@@ -70,6 +70,7 @@ COMMANDS = (
     "scan-check",
     "history-list",
     "report-export",
+    "review-note",
     "scan-compare",
     "readiness",
     "exercise-export",

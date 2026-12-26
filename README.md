@@ -407,6 +407,8 @@ The AI explanation/cost module is **offline complete within its [acceptance cont
 
 Reports and local history are **offline complete within the [reporting acceptance contract](docs/REPORTS_OFFLINE_ACCEPTANCE.md)**. Use `history-list HISTORY_ROOT` for a verified JSON/HTML catalog and `report-export SAVED_RUN --format html --output NEW_FILE` to export saved single/batch evidence without rescanning. See [local history](docs/LOCAL_REPORT_HISTORY.md).
 
+For a saved observation, select it in the desktop results and choose **Notatka recenzenta…**. Save or reopen a separate review note JSON, or export that note alone as PDF. The CLI provides the same local workflow via `review-note`. Notes are not model input or proof of a fix; they do not change findings or priorities.
+
 ### Report and AI boundaries
 
 Saved PDF exports do not reopen source paths from report contents. Explicitly supplied
